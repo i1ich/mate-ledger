@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: mate-ledger-core
+  datasource:
+    # Dev-only credentials from docker-compose.yml. Tests replace this with a Testcontainers database.
+    url: jdbc:postgresql://localhost:${MATE_DB_PORT:5432}/mate_ledger
+    username: mate
+    password: mate
+  flyway:
+    # All core tables live in schema "core"; SQL always qualifies table names with it.
+    schemas: core
+    default-schema: core
+    create-schemas: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

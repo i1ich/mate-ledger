@@ -9,7 +9,8 @@ services:
       POSTGRES_USER: mate
       POSTGRES_PASSWORD: mate
     ports:
-      - "5432:5432"
+      # Override with MATE_DB_PORT if 5432 is taken (core reads the same variable).
+      - "${MATE_DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

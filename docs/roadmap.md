@@ -44,11 +44,12 @@ Each numbered step (1-20) follows the same loop:
 
 Not a numbered step; no commit except the scaffold already in the repo.
 
-- [ ] Move work into WSL2: `git clone` into `~/src/mate-ledger` in Ubuntu (PLAN.md §3: not under `/mnt/c`).
-- [ ] In WSL2: JDK 21 (Temurin), Go latest stable, Docker (Docker Desktop WSL integration), `make`, `gh`.
+- [x] Move work into WSL2: `git clone` into `~/src/mate-ledger` in Ubuntu (PLAN.md §3: not under `/mnt/c`).
+- [~] In WSL2: JDK 21, Go latest stable, `make`, `gh` installed. **Left:** enable Docker Desktop WSL integration for Ubuntu.
 - [ ] `gh auth login`, then set the GitHub topics from PLAN.md §1 (description is already set).
-- [ ] `make db-up` starts PostgreSQL 17 and `make psql` connects.
-- [ ] Look up the current stable versions and write them into `docs/design.md` ("Versions" section):
+- [x] `make db-up` starts PostgreSQL 17 and `make psql` connects. Host port is `MATE_DB_PORT` (default 5432)
+      when another project already uses 5432.
+- [x] Look up the current stable versions and write them into `docs/design.md` ("Versions" section):
       Spring Boot 4.2.x (fallback 4.1.x), Testcontainers, Flyway, Go, pgx v5.
 
 **Accepted when:** `docker compose ps` shows `postgres` healthy, and the version list is filled in.
@@ -70,12 +71,12 @@ Goal: PostgreSQL itself refuses to lose or create money.
 - `.github/workflows/ci.yml`: checkout, setup JDK 21 with Maven cache, `./mvnw -B verify` in `core/`.
 
 Tests first:
-- [ ] `ApplicationStartsTest`: context loads against a Testcontainers PostgreSQL 17.
+- [x] `ApplicationStartsTest`: context loads against a Testcontainers PostgreSQL 17.
 
 Acceptance:
-- [ ] `cd core && ./mvnw verify` is green on a clean clone.
+- [x] `cd core && ./mvnw verify` is green on a clean clone.
 - [ ] CI workflow is green on GitHub.
-- [ ] `mvnw` is executable and has LF line endings (checked by CI running it).
+- [x] `mvnw` is executable and has LF line endings (checked by CI running it).
 
 Commit: `chore(core): bootstrap Spring Boot project, compose and CI`
 
