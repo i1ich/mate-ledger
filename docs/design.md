@@ -96,7 +96,42 @@ with savepoints.
 
 ## Concurrency
 
-TBD in step 6.
+**Problem.** Two authorizations of 10 against a wallet of 15 both read "15 available", both
+post, and the wallet ends at -5. `ConcurrentAuthorizationTest` showed exactly this before locking
+existed: 15 of 20 authorizations of 10 against 100 succeeded.
+
+**Fix: lock, then read, then post, in one transaction.**
+
+1. Lock the payment row (`SELECT ... FOR UPDATE`). Two transitions of one payment, such as two
+   parallel captures, now run one after the other; the second sees the new status and gets 409.
+2. Lock the accounts that will be debited: `Ledger.lockAccounts(...)` runs
+   `SELECT ... WHERE id = ANY(?) ORDER BY id FOR UPDATE`.
+3. Read the balance, decide (authorize or decline), post, commit. Commit releases the locks.
+
+**Why it works under READ COMMITTED.** Each statement takes a fresh snapshot. A transaction that
+waited for the account lock reads the balance with a new statement after the lock is granted,
+so it sees the postings the previous holder committed.
+
+**Which accounts are locked.**
+
+| Transition | Locked (besides the payment row) |
+|---|---|
+| authorize | `CUSTOMER_AVAILABLE` |
+| capture, void | `CUSTOMER_HELD` |
+| refund | `MERCHANT_PAYABLE` |
+
+Platform accounts (`BANK_CASH`, `FEE_REVENUE`, ...) are never locked; `lockAccounts` refuses them.
+Every payment credits them, so a lock there would serialize the whole platform. Credits need no
+lock: they cannot overspend.
+
+**No deadlocks.** One global order: payment row first, then accounts in ascending id. Two
+transactions that need the same rows ask for them in the same order, so neither can hold what the
+other is waiting for. `AccountLockingTest.oppositeOrderTransfersDoNotDeadlock` covers it; with
+locks taken in the caller's order instead, PostgreSQL reports `deadlock detected` within seconds.
+
+**Tests.** 20 HTTP requests start together behind a latch; the Hikari pool (30 in tests) is
+larger than the thread count, so the test exercises row locks, not connection queueing. The 20x10
+against 100 scenario runs 5 rounds per test run.
 
 ## Idempotency
 

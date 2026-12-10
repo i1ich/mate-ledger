@@ -1,8 +1,12 @@
 package io.github.i1ich.mateledger.ledger;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.LongStream;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -58,6 +62,34 @@ public class Ledger {
                     .update();
         }
         return entryId;
+    }
+
+    /**
+     * Locks customer or merchant accounts until the current transaction ends. Call it before
+     * reading the balance that a debit depends on: a parallel debit of the same account then
+     * waits, and reads the balance only after this transaction has committed its postings.
+     *
+     * <p>Rows are locked in ascending id order whatever order the caller passes, so two
+     * transactions locking the same accounts can never deadlock. Platform accounts such as
+     * BANK_CASH and FEE_REVENUE are refused: every payment touches them, so locking them would
+     * serialize the whole platform.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockAccounts(long... accountIds) {
+        long[] ids = LongStream.of(accountIds).distinct().sorted().toArray();
+        List<Long> locked = jdbc.sql("""
+                SELECT id FROM core.account
+                WHERE id = ANY(:ids) AND owner_type <> 'PLATFORM'
+                ORDER BY id
+                FOR UPDATE
+                """)
+                .param("ids", LongStream.of(ids).boxed().toArray(Long[]::new))
+                .query(Long.class)
+                .list();
+        if (locked.size() != ids.length) {
+            throw new IllegalArgumentException(
+                    "only existing customer and merchant accounts can be locked: " + Arrays.toString(ids));
+        }
     }
 
     /**

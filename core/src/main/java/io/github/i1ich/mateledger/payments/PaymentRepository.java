@@ -42,6 +42,17 @@ class PaymentRepository {
     }
 
     /**
+     * Same as {@link #find}, and locks the payment row until the transaction ends, so two
+     * transitions of one payment (say, two parallel captures) run one after the other.
+     */
+    Optional<Payment> findForUpdate(UUID merchantId, UUID paymentId) {
+        return jdbc.sql("SELECT * FROM core.payment WHERE id = ? AND merchant_id = ? FOR UPDATE")
+                .params(paymentId, merchantId)
+                .query(PaymentRepository::map)
+                .optional();
+    }
+
+    /**
      * Writes the new state. {@code WHERE status = :from} is a safety net: if the row changed since
      * it was read, nothing is updated and the caller fails instead of overwriting.
      */

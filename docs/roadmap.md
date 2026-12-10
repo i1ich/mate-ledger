@@ -188,10 +188,13 @@ Commit: `feat(payments): payment state machine backed by ledger postings`
 - Lock order is always ascending id (no deadlocks).
 
 Tests first (`ConcurrentAuthorizationTest`):
-- [ ] Balance 100, 20 threads authorize 10 each at the same instant -> exactly 10 `AUTHORIZED`,
+- [x] Balance 100, 20 threads authorize 10 each at the same instant -> exactly 10 `AUTHORIZED`,
       10 `DECLINED`, available balance 0, held balance 100.
-- [ ] Run it 5 times in a loop in the test (flakiness check).
-- [ ] Opposite-order multi-account operations finish without deadlock.
+- [x] Run it 5 times in a loop in the test (flakiness check).
+- [x] Opposite-order multi-account operations finish without deadlock.
+
+Also covered: parallel captures of one payment capture once; parallel refunds never exceed the
+captured amount (payment row lock).
 
 Acceptance (Evening 2 "Done when"): the 20x10-against-100 test is green and stable.
 

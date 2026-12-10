@@ -23,6 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Payment lifecycle. Each method is one transaction: the state change and its journal entries
  * commit together or not at all. Postings follow PLAN.md section 5.
+ *
+ * <p>Lock order, the same in every transition: first the payment row, then the accounts that are
+ * debited (ascending id, inside {@link Ledger#lockAccounts}), then read balances, then post.
+ * One fixed order means no deadlocks; locking before reading means no overspending.
  */
 @Service
 public class PaymentService {
@@ -66,9 +70,10 @@ public class PaymentService {
      */
     @Transactional
     public Payment authorize(UUID merchantId, UUID paymentId) {
-        Payment p = load(merchantId, paymentId);
+        Payment p = lockPayment(merchantId, paymentId);
         requireTransition(p, AUTHORIZED, "authorize");
         CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+        ledger.lockAccounts(wallet.available());
 
         if (customers.statusFor(p.customerId(), merchantId).orElseThrow() == CustomerDirectory.Status.RESTRICTED) {
             return decline(p, "customer_restricted");
@@ -86,7 +91,7 @@ public class PaymentService {
     /** AUTHORIZED -> CAPTURED. A partial capture releases the rest of the hold in the same transaction. */
     @Transactional
     public Payment capture(UUID merchantId, UUID paymentId, Long requestedAmount) {
-        Payment p = load(merchantId, paymentId);
+        Payment p = lockPayment(merchantId, paymentId);
         requireTransition(p, CAPTURED, "capture");
         long capture = requestedAmount == null ? p.amount() : requestedAmount;
         if (capture > p.amount()) {
@@ -95,6 +100,7 @@ public class PaymentService {
         }
         long fee = fees.feeFor(capture);
         CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+        ledger.lockAccounts(wallet.held());
 
         List<Posting> postings = new ArrayList<>();
         postings.add(Posting.debit(wallet.held(), capture, p.currency()));
@@ -119,9 +125,10 @@ public class PaymentService {
     /** AUTHORIZED -> VOIDED: the whole hold goes back to the wallet. */
     @Transactional
     public Payment voidPayment(UUID merchantId, UUID paymentId) {
-        Payment p = load(merchantId, paymentId);
+        Payment p = lockPayment(merchantId, paymentId);
         requireTransition(p, VOIDED, "void");
         CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+        ledger.lockAccounts(wallet.held());
 
         ledger.post(new JournalEntry("PAYMENT_VOIDED", p.id().toString(), List.of(
                 Posting.debit(wallet.held(), p.amount(), p.currency()),
@@ -135,7 +142,7 @@ public class PaymentService {
      */
     @Transactional
     public Payment refund(UUID merchantId, UUID paymentId, Long requestedAmount) {
-        Payment p = load(merchantId, paymentId);
+        Payment p = lockPayment(merchantId, paymentId);
         long refund = requestedAmount == null ? p.refundable() : requestedAmount;
         PaymentStatus next = refund == p.refundable() ? REFUNDED : PARTIALLY_REFUNDED;
         requireTransition(p, next, "refund");
@@ -144,6 +151,7 @@ public class PaymentService {
                     "refund of %d exceeds the refundable %d".formatted(refund, p.refundable()));
         }
         long payable = accounts.merchantPayable(p.merchantId(), p.currency());
+        ledger.lockAccounts(payable);
         if (ledger.balance(payable).amount() < refund) {
             throw ApiException.conflict("insufficient_merchant_balance",
                     "merchant balance does not cover a refund of " + refund);
@@ -163,6 +171,10 @@ public class PaymentService {
 
     private Payment load(UUID merchantId, UUID paymentId) {
         return payments.find(merchantId, paymentId).orElseThrow(() -> ApiException.notFound("payment"));
+    }
+
+    private Payment lockPayment(UUID merchantId, UUID paymentId) {
+        return payments.findForUpdate(merchantId, paymentId).orElseThrow(() -> ApiException.notFound("payment"));
     }
 
     private Payment decline(Payment p, String declineCode) {
