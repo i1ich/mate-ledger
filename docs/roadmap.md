@@ -100,13 +100,15 @@ Triggers:
 - Posting currency must equal the account currency (check in the trigger or via a composite FK).
 
 Tests first (`LedgerConstraintsTest`, real commits):
-- [ ] Unbalanced entry (+100 / -90) is rejected at commit; nothing is persisted.
-- [ ] Entry with a single posting is rejected.
-- [ ] `UPDATE posting SET amount = ...` is rejected.
-- [ ] `DELETE FROM posting` and `DELETE FROM journal_entry` are rejected.
-- [ ] Second entry with the same `(entry_type, reference)` is rejected.
-- [ ] Posting with amount 0 is rejected.
-- [ ] A balanced entry commits.
+- [x] Unbalanced entry (+100 / -90) is rejected at commit; nothing is persisted.
+- [x] Entry with a single posting is rejected.
+- [x] `UPDATE posting SET amount = ...` is rejected.
+- [x] `DELETE FROM posting` and `DELETE FROM journal_entry` are rejected.
+- [x] Second entry with the same `(entry_type, reference)` is rejected.
+- [x] Posting with amount 0 is rejected.
+- [x] A balanced entry commits.
+
+Also covered: `TRUNCATE` rejected, empty entry rejected, per-currency balance, currency must match the account.
 
 Acceptance: all of the above pass against PostgreSQL, with the error raised **by the database**,
 not by Java checks.
