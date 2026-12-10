@@ -12,6 +12,15 @@ spring:
     default-schema: core
     create-schemas: true
 
+  jackson:
+    # JSON fields are snake_case, as in api/openapi.yaml.
+    property-naming-strategy: SNAKE_CASE
+
+mate:
+  fees:
+    # Platform fee on capture, in basis points (200 = 2%), rounded half-up to minor units.
+    capture-bps: 200
+
 management:
   endpoints:
     web:

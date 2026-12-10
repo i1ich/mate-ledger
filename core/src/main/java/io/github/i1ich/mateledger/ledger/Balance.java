@@ -8,5 +8,5 @@ package io.github.i1ich.mateledger.ledger;
  * {@code -SUM(amount)}: a customer wallet holding 100 shows 100, and a wallet that went
  * below zero shows a negative number.
  */
-public record Balance(long accountId, String currency, long amount) {
+public record Balance(long accountId, String code, String currency, long amount) {
 }

@@ -3,17 +3,8 @@ package io.github.i1ich.mateledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
-@SpringBootTest
-@Import(PostgresTestcontainer.class)
-class ApplicationStartsTest {
-
-    @Autowired
-    JdbcClient jdbc;
+class ApplicationStartsTest extends IntegrationTest {
 
     @Test
     void contextLoadsAgainstPostgres17() {

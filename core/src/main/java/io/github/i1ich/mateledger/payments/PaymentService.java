@@ -1,0 +1,186 @@
+package io.github.i1ich.mateledger.payments;
+
+import static io.github.i1ich.mateledger.payments.PaymentStatus.AUTHORIZED;
+import static io.github.i1ich.mateledger.payments.PaymentStatus.CAPTURED;
+import static io.github.i1ich.mateledger.payments.PaymentStatus.DECLINED;
+import static io.github.i1ich.mateledger.payments.PaymentStatus.PARTIALLY_REFUNDED;
+import static io.github.i1ich.mateledger.payments.PaymentStatus.REFUNDED;
+import static io.github.i1ich.mateledger.payments.PaymentStatus.VOIDED;
+
+import io.github.i1ich.mateledger.ledger.Accounts;
+import io.github.i1ich.mateledger.ledger.CustomerAccounts;
+import io.github.i1ich.mateledger.ledger.JournalEntry;
+import io.github.i1ich.mateledger.ledger.Ledger;
+import io.github.i1ich.mateledger.ledger.Posting;
+import io.github.i1ich.mateledger.parties.CustomerDirectory;
+import io.github.i1ich.mateledger.web.ApiException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Payment lifecycle. Each method is one transaction: the state change and its journal entries
+ * commit together or not at all. Postings follow PLAN.md section 5.
+ */
+@Service
+public class PaymentService {
+
+    static final String SUPPORTED_CURRENCY = "USD";
+
+    private final PaymentRepository payments;
+    private final CustomerDirectory customers;
+    private final Accounts accounts;
+    private final Ledger ledger;
+    private final FeePolicy fees;
+
+    PaymentService(PaymentRepository payments, CustomerDirectory customers, Accounts accounts, Ledger ledger,
+                   FeePolicy fees) {
+        this.payments = payments;
+        this.customers = customers;
+        this.accounts = accounts;
+        this.ledger = ledger;
+        this.fees = fees;
+    }
+
+    @Transactional
+    public Payment create(UUID merchantId, UUID customerId, long amount, String currency, String description) {
+        if (!SUPPORTED_CURRENCY.equals(currency)) {
+            throw ApiException.unprocessable("unsupported_currency", "only USD is supported, got " + currency);
+        }
+        if (customers.statusFor(customerId, merchantId).isEmpty()) {
+            throw ApiException.notFound("customer");
+        }
+        return payments.insert(merchantId, customerId, amount, currency, description);
+    }
+
+    @Transactional(readOnly = true)
+    public Payment get(UUID merchantId, UUID paymentId) {
+        return load(merchantId, paymentId);
+    }
+
+    /**
+     * CREATED -> AUTHORIZED, or DECLINED when the wallet cannot cover the amount. A decline is a
+     * normal result: it is committed and returned, not thrown.
+     */
+    @Transactional
+    public Payment authorize(UUID merchantId, UUID paymentId) {
+        Payment p = load(merchantId, paymentId);
+        requireTransition(p, AUTHORIZED, "authorize");
+        CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+
+        if (customers.statusFor(p.customerId(), merchantId).orElseThrow() == CustomerDirectory.Status.RESTRICTED) {
+            return decline(p, "customer_restricted");
+        }
+        if (ledger.balance(wallet.available()).amount() < p.amount()) {
+            return decline(p, "insufficient_funds");
+        }
+
+        ledger.post(new JournalEntry("PAYMENT_AUTHORIZED", p.id().toString(), List.of(
+                Posting.debit(wallet.available(), p.amount(), p.currency()),
+                Posting.credit(wallet.held(), p.amount(), p.currency()))));
+        return payments.update(withStatus(p, AUTHORIZED), p.status());
+    }
+
+    /** AUTHORIZED -> CAPTURED. A partial capture releases the rest of the hold in the same transaction. */
+    @Transactional
+    public Payment capture(UUID merchantId, UUID paymentId, Long requestedAmount) {
+        Payment p = load(merchantId, paymentId);
+        requireTransition(p, CAPTURED, "capture");
+        long capture = requestedAmount == null ? p.amount() : requestedAmount;
+        if (capture > p.amount()) {
+            throw ApiException.unprocessable("amount_exceeds_authorized",
+                    "capture of %d exceeds the authorized %d".formatted(capture, p.amount()));
+        }
+        long fee = fees.feeFor(capture);
+        CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+
+        List<Posting> postings = new ArrayList<>();
+        postings.add(Posting.debit(wallet.held(), capture, p.currency()));
+        postings.add(Posting.credit(accounts.merchantPayable(p.merchantId(), p.currency()), capture - fee, p.currency()));
+        if (fee > 0) {
+            postings.add(Posting.credit(accounts.platform("FEE_REVENUE", p.currency()), fee, p.currency()));
+        }
+        ledger.post(new JournalEntry("PAYMENT_CAPTURED", p.id().toString(), postings));
+
+        long release = p.amount() - capture;
+        if (release > 0) {
+            ledger.post(new JournalEntry("PAYMENT_HOLD_RELEASED", p.id().toString(), List.of(
+                    Posting.debit(wallet.held(), release, p.currency()),
+                    Posting.credit(wallet.available(), release, p.currency()))));
+        }
+
+        Payment next = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(), p.description(),
+                CAPTURED, null, capture, fee, 0, p.createdAt(), p.updatedAt());
+        return payments.update(next, p.status());
+    }
+
+    /** AUTHORIZED -> VOIDED: the whole hold goes back to the wallet. */
+    @Transactional
+    public Payment voidPayment(UUID merchantId, UUID paymentId) {
+        Payment p = load(merchantId, paymentId);
+        requireTransition(p, VOIDED, "void");
+        CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+
+        ledger.post(new JournalEntry("PAYMENT_VOIDED", p.id().toString(), List.of(
+                Posting.debit(wallet.held(), p.amount(), p.currency()),
+                Posting.credit(wallet.available(), p.amount(), p.currency()))));
+        return payments.update(withStatus(p, VOIDED), p.status());
+    }
+
+    /**
+     * CAPTURED or PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED or REFUNDED. The merchant returns the
+     * full amount; the platform keeps its fee.
+     */
+    @Transactional
+    public Payment refund(UUID merchantId, UUID paymentId, Long requestedAmount) {
+        Payment p = load(merchantId, paymentId);
+        long refund = requestedAmount == null ? p.refundable() : requestedAmount;
+        PaymentStatus next = refund == p.refundable() ? REFUNDED : PARTIALLY_REFUNDED;
+        requireTransition(p, next, "refund");
+        if (refund > p.refundable()) {
+            throw ApiException.unprocessable("amount_exceeds_refundable",
+                    "refund of %d exceeds the refundable %d".formatted(refund, p.refundable()));
+        }
+        long payable = accounts.merchantPayable(p.merchantId(), p.currency());
+        if (ledger.balance(payable).amount() < refund) {
+            throw ApiException.conflict("insufficient_merchant_balance",
+                    "merchant balance does not cover a refund of " + refund);
+        }
+
+        UUID refundId = payments.insertRefund(p.id(), refund);
+        CustomerAccounts wallet = accounts.customerAccounts(p.customerId(), p.currency());
+        ledger.post(new JournalEntry("PAYMENT_REFUNDED", refundId.toString(), List.of(
+                Posting.debit(payable, refund, p.currency()),
+                Posting.credit(wallet.available(), refund, p.currency()))));
+
+        Payment updated = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(),
+                p.description(), next, null, p.capturedAmount(), p.feeAmount(), p.refundedAmount() + refund,
+                p.createdAt(), p.updatedAt());
+        return payments.update(updated, p.status());
+    }
+
+    private Payment load(UUID merchantId, UUID paymentId) {
+        return payments.find(merchantId, paymentId).orElseThrow(() -> ApiException.notFound("payment"));
+    }
+
+    private Payment decline(Payment p, String declineCode) {
+        Payment declined = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(),
+                p.description(), DECLINED, declineCode, 0, 0, 0, p.createdAt(), p.updatedAt());
+        return payments.update(declined, p.status());
+    }
+
+    private static Payment withStatus(Payment p, PaymentStatus status) {
+        return new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(), p.description(),
+                status, p.declineCode(), p.capturedAmount(), p.feeAmount(), p.refundedAmount(), p.createdAt(),
+                p.updatedAt());
+    }
+
+    private static void requireTransition(Payment p, PaymentStatus next, String action) {
+        if (!p.status().canMoveTo(next)) {
+            throw ApiException.conflict("invalid_state_transition",
+                    "cannot %s a payment in status %s".formatted(action, p.status()));
+        }
+    }
+}

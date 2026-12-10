@@ -57,6 +57,43 @@ writes postings, always to the entry it just created). A database guard would ch
 row was inserted by the current transaction; left out for now because `xmin`-based checks break
 with savepoints.
 
+## Parties and auth
+
+- **Merchant sign-up** (`POST /v1/merchants`) needs no key: it is how a demo merchant gets one.
+  The key (`mk_test_` + 256 random bits) is returned once and stored as SHA-256. A fast hash is
+  fine because the key is random, not a human password; lookup is by hash, so no timing leak.
+- **A customer belongs to the merchant that created it** (`customer.merchant_id`). Only that
+  merchant can charge it; a composite FK `payment (customer_id, merchant_id)` enforces it in the
+  database. PLAN.md does not say who owns customers; this is the simplest rule that stops one
+  merchant from charging another merchant's wallet.
+- Anything owned by another merchant answers 404, not 403, so ids cannot be probed.
+
+## Payments
+
+- State machine in `PaymentStatus`, exactly the PLAN.md diagram, plus one self-loop:
+  `PARTIALLY_REFUNDED -> PARTIALLY_REFUNDED` for a second partial refund.
+- Journal entry types and references:
+
+  | Transition | Entry type | Reference |
+  |---|---|---|
+  | authorize | `PAYMENT_AUTHORIZED` | payment id |
+  | void | `PAYMENT_VOIDED` | payment id |
+  | capture | `PAYMENT_CAPTURED` | payment id |
+  | rest of hold after partial capture | `PAYMENT_HOLD_RELEASED` | payment id |
+  | refund | `PAYMENT_REFUNDED` | refund id (`core.payment_refund`) |
+
+  Unique `(entry_type, reference)` therefore allows one capture per payment and makes each refund
+  post exactly once.
+- **Fee:** `mate.fees.capture-bps` (200 = 2%) of the captured amount, rounded half-up in integer
+  arithmetic. No fee posting when the fee rounds to 0 (postings cannot be 0).
+- **Declines are results, not errors.** Insufficient funds or a `RESTRICTED` customer sets
+  `DECLINED` with a `decline_code`, commits, and returns 200.
+- **Refunds need merchant funds.** The merchant returns the full refunded amount while the
+  platform keeps the fee (PLAN.md section 5), and MERCHANT_PAYABLE must not go below zero (the
+  overspending rule, with the merchant as payer). So a full refund of a payment needs the fee
+  from the merchant's other income; otherwise 409 `insufficient_merchant_balance`.
+- Errors are RFC 9457 problems with a stable `code`; see `api/openapi.yaml`.
+
 ## Concurrency
 
 TBD in step 6.

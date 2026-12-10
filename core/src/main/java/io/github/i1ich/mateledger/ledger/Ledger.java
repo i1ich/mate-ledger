@@ -67,7 +67,8 @@ public class Ledger {
     @Transactional(readOnly = true)
     public Balance balance(long accountId) {
         return jdbc.sql("""
-                SELECT a.currency,
+                SELECT a.code,
+                       a.currency,
                        a.type,
                        COALESCE((SELECT sum(p.amount) FROM core.posting p WHERE p.account_id = a.id), 0) AS total
                 FROM core.account a
@@ -77,7 +78,7 @@ public class Ledger {
                 .query((rs, row) -> {
                     long debitPositive = rs.getLong("total");
                     long natural = "ASSET".equals(rs.getString("type")) ? debitPositive : -debitPositive;
-                    return new Balance(accountId, rs.getString("currency"), natural);
+                    return new Balance(accountId, rs.getString("code"), rs.getString("currency"), natural);
                 })
                 .optional()
                 .orElseThrow(() -> new AccountNotFoundException(accountId));

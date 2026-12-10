@@ -163,7 +163,7 @@ Commit: `docs(api): OpenAPI contract for customers, merchants and payments`
 - Creating a customer creates `CUSTOMER_PENDING/AVAILABLE/HELD`; a merchant gets `MERCHANT_PAYABLE`.
   Platform accounts are seeded by migration.
 - Transitions exactly as in the PLAN.md §6 diagram; each one posts the entry from §5 with
-  `reference = payment id` (+ suffix for refunds, e.g. `refund:<id>:<n>`).
+  `reference = payment id` (refunds use the refund row id, see `docs/design.md`).
 - Fee: fixed rule in config (e.g. 2% rounded half-up in minor units); document it.
 - Partial capture releases the rest of the hold in the **same** transaction.
 - Insufficient funds -> status `DECLINED`, committed, HTTP 200/201 with the payment body (not a 5xx).
@@ -171,12 +171,12 @@ Commit: `docs(api): OpenAPI contract for customers, merchants and payments`
 - Test seed: a direct ledger entry `BANK_CASH` debit / `CUSTOMER_AVAILABLE` credit.
 
 Tests first:
-- [ ] Every allowed transition and its postings (authorize, void, full capture, partial capture,
+- [x] Every allowed transition and its postings (authorize, void, full capture, partial capture,
       partial refund, full refund).
-- [ ] Every forbidden transition returns 409 and posts nothing.
-- [ ] Authorize above available balance -> `DECLINED`, no postings.
-- [ ] Refund total can never exceed captured amount.
-- [ ] Global zero-sum assertion holds after each test.
+- [x] Every forbidden transition returns 409 and posts nothing.
+- [x] Authorize above available balance -> `DECLINED`, no postings.
+- [x] Refund total can never exceed captured amount.
+- [x] Global zero-sum assertion holds after each test.
 
 Commit: `feat(payments): payment state machine backed by ledger postings`
 

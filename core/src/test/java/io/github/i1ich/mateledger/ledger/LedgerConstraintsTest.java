@@ -1,7 +1,6 @@
 package io.github.i1ich.mateledger.ledger;
 
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.assertRejectedByConstraint;
-import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.assertWholeJournalBalances;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.insertEntry;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.insertPosting;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.newCustomerAccount;
@@ -9,14 +8,10 @@ import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.uniqueReferenc
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.github.i1ich.mateledger.PostgresTestcontainer;
-import org.junit.jupiter.api.AfterEach;
+import io.github.i1ich.mateledger.IntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -26,12 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * two-postings checks are deferred constraint triggers: they run at COMMIT, so a test that
  * rolls back (for example a {@code @Transactional} test) would never reach them.
  */
-@SpringBootTest
-@Import(PostgresTestcontainer.class)
-class LedgerConstraintsTest {
-
-    @Autowired
-    JdbcClient jdbc;
+class LedgerConstraintsTest extends IntegrationTest {
 
     @Autowired
     TransactionTemplate tx;
@@ -43,11 +33,6 @@ class LedgerConstraintsTest {
     void freshAccounts() {
         alice = newCustomerAccount(jdbc, "CUSTOMER_AVAILABLE", "USD");
         bob = newCustomerAccount(jdbc, "CUSTOMER_AVAILABLE", "USD");
-    }
-
-    @AfterEach
-    void journalStillBalances() {
-        assertWholeJournalBalances(jdbc);
     }
 
     @Test

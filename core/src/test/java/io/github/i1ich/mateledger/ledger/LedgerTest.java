@@ -1,32 +1,22 @@
 package io.github.i1ich.mateledger.ledger;
 
-import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.assertWholeJournalBalances;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.newCustomerAccount;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.platformAccount;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.uniqueReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.i1ich.mateledger.PostgresTestcontainer;
+import io.github.i1ich.mateledger.IntegrationTest;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@SpringBootTest
-@Import(PostgresTestcontainer.class)
-class LedgerTest {
+class LedgerTest extends IntegrationTest {
 
     @Autowired
     Ledger ledger;
-
-    @Autowired
-    JdbcClient jdbc;
 
     @Autowired
     TransactionTemplate tx;
@@ -40,11 +30,6 @@ class LedgerTest {
         bankCash = platformAccount(jdbc, "BANK_CASH", "ASSET", "USD");
         customerAvailable = newCustomerAccount(jdbc, "CUSTOMER_AVAILABLE", "USD");
         customerHeld = newCustomerAccount(jdbc, "CUSTOMER_HELD", "USD");
-    }
-
-    @AfterEach
-    void journalStillBalances() {
-        assertWholeJournalBalances(jdbc);
     }
 
     @Test
