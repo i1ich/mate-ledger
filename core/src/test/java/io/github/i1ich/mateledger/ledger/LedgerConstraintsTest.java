@@ -1,6 +1,7 @@
 package io.github.i1ich.mateledger.ledger;
 
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.assertRejectedByConstraint;
+import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.assertWholeJournalBalances;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.insertEntry;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.insertPosting;
 import static io.github.i1ich.mateledger.ledger.LedgerTestSupport.newCustomerAccount;
@@ -9,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.github.i1ich.mateledger.PostgresTestcontainer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +43,11 @@ class LedgerConstraintsTest {
     void freshAccounts() {
         alice = newCustomerAccount(jdbc, "CUSTOMER_AVAILABLE", "USD");
         bob = newCustomerAccount(jdbc, "CUSTOMER_AVAILABLE", "USD");
+    }
+
+    @AfterEach
+    void journalStillBalances() {
+        assertWholeJournalBalances(jdbc);
     }
 
     @Test

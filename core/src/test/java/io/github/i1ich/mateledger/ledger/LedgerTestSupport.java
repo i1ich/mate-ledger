@@ -27,6 +27,30 @@ final class LedgerTestSupport {
                 .single();
     }
 
+    /** Platform accounts are unique per code and currency, so get the existing one or create it. */
+    static long platformAccount(JdbcClient jdbc, String code, String type, String currency) {
+        jdbc.sql("""
+                INSERT INTO core.account (code, type, owner_type, owner_id, currency)
+                VALUES (:code, :type, 'PLATFORM', NULL, :currency)
+                ON CONFLICT ON CONSTRAINT account_code_owner_currency_key DO NOTHING
+                """)
+                .param("code", code).param("type", type).param("currency", currency)
+                .update();
+        return jdbc.sql("SELECT id FROM core.account WHERE code = ? AND owner_type = 'PLATFORM' AND currency = ?")
+                .params(code, currency)
+                .query(Long.class)
+                .single();
+    }
+
+    /** Proof 1 of PLAN.md: across the whole journal, every currency sums to zero. */
+    static void assertWholeJournalBalances(JdbcClient jdbc) {
+        var unbalanced = jdbc.sql("""
+                SELECT currency || ' ' || sum(amount) FROM core.posting
+                GROUP BY currency HAVING sum(amount) <> 0
+                """).query(String.class).list();
+        assertThat(unbalanced).as("currencies whose postings do not sum to zero").isEmpty();
+    }
+
     static long insertEntry(JdbcClient jdbc, String entryType, String reference) {
         return jdbc.sql("INSERT INTO core.journal_entry (entry_type, reference) VALUES (?, ?) RETURNING id")
                 .params(entryType, reference)

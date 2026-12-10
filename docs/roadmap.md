@@ -125,14 +125,14 @@ Commit: `feat(ledger): schema with zero-sum, append-only and unique-reference co
 - `post` on a duplicate `(entry_type, reference)` throws a typed `DuplicateEntryException`.
 
 Tests first (`LedgerTest`):
-- [ ] Posting a balanced entry changes both account balances by the right signed amounts.
-- [ ] Balance of an account with no postings is 0.
-- [ ] Duplicate reference surfaces as `DuplicateEntryException`.
-- [ ] Sum of all postings in the database is 0 after any test (shared assertion helper, reused later).
+- [x] Posting a balanced entry changes both account balances by the right signed amounts.
+- [x] Balance of an account with no postings is 0.
+- [x] Duplicate reference surfaces as `DuplicateEntryException`.
+- [x] Sum of all postings in the database is 0 after any test (shared assertion helper, reused later).
 
 Acceptance (Evening 1 "Done when"):
-- [ ] Unbalanced entry, update and duplicate reference are all rejected by PostgreSQL, proven by tests.
-- [ ] `./mvnw verify` green locally and in CI.
+- [x] Unbalanced entry, update and duplicate reference are all rejected by PostgreSQL, proven by tests.
+- [x] `./mvnw verify` green locally and in CI.
 
 Commit: `feat(ledger): post entries and calculate balances from postings`
 
