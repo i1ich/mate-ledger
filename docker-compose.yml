@@ -1,0 +1,24 @@
+# Local development stack. Dev-only credentials: never reuse them anywhere else.
+name: mate-ledger
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: mate_ledger
+      POSTGRES_USER: mate
+      POSTGRES_PASSWORD: mate
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mate -d mate_ledger"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # core, webhook-dispatcher and webhook-sink are added in steps 1, 9 and 11.
+
+volumes:
+  pgdata:

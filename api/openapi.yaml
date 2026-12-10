@@ -1,0 +1,20 @@
+# Contract-first API. Filled in step 4 (customers, merchants, payments) and extended later.
+openapi: 3.1.0
+info:
+  title: mate-ledger API
+  version: 0.0.0
+  description: >
+    A learning project: a simulated payments core. It does not process real money.
+    Amounts are integers in minor units plus an ISO 4217 currency code.
+servers:
+  - url: http://localhost:8080
+paths: {}
+components:
+  securitySchemes:
+    merchantApiKey:
+      type: http
+      scheme: bearer
+    internalApiKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key

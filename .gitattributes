@@ -1,0 +1,6 @@
+# Force LF everywhere: mvnw, shell scripts and SQL must work in WSL2/Linux/CI.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.jar binary
+*.png binary

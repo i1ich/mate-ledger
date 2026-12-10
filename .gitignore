@@ -1,0 +1,29 @@
+# Java / Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+*.log
+
+# Go
+go/bin/
+*.test
+*.out
+coverage.*
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local env and generated files
+.env
+/out/
+/tmp/
+
+# Claude Code local settings
+.claude/settings.local.json
