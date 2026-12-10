@@ -75,7 +75,7 @@ Tests first:
 
 Acceptance:
 - [x] `cd core && ./mvnw verify` is green on a clean clone.
-- [ ] CI workflow is green on GitHub.
+- [x] CI workflow is green on GitHub.
 - [x] `mvnw` is executable and has LF line endings (checked by CI running it).
 
 Commit: `chore(core): bootstrap Spring Boot project, compose and CI`
