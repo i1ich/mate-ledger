@@ -150,8 +150,8 @@ Goal: two parallel payments cannot spend the same balance.
 - Amounts in the API: `{ "amount": 1000, "currency": "USD" }` (integer minor units).
 
 Acceptance:
-- [ ] The spec validates (e.g. `npx @redocly/cli lint api/openapi.yaml` or an equivalent in CI).
-- [ ] Every endpoint in PLAN.md §6 for customers, merchants and payments is present with
+- [x] The spec validates (e.g. `npx @redocly/cli lint api/openapi.yaml` or an equivalent in CI).
+- [x] Every endpoint in PLAN.md §6 for customers, merchants and payments is present with
       request, response and error shapes.
 
 Commit: `docs(api): OpenAPI contract for customers, merchants and payments`

@@ -1,20 +1,556 @@
-# Contract-first API. Filled in step 4 (customers, merchants, payments) and extended later.
+# Contract-first API (PLAN.md section 6). Code follows this file, not the other way round.
 openapi: 3.1.0
 info:
   title: mate-ledger API
-  version: 0.0.0
-  description: >
+  version: 0.1.0
+  summary: Simulated payments core with a double-entry ledger.
+  description: |
     A learning project: a simulated payments core. It does not process real money.
-    Amounts are integers in minor units plus an ISO 4217 currency code.
+
+    **Money.** Every amount is an integer in minor units (cents) together with an ISO 4217
+    currency code: `{"amount": 1000, "currency": "USD"}` is 10.00 USD. The MVP accepts USD only.
+
+    **Auth.** `/v1` endpoints take a merchant API key as `Authorization: Bearer <key>`. The key is
+    returned once, when the merchant is created, and stored only as a hash.
+
+    **Idempotency.** Every `/v1` write requires an `Idempotency-Key` header. Repeating a request
+    with the same key and body returns the stored response; the same key with a different body
+    returns 422 `idempotency_key_reused`. Enforced from v0.1 (roadmap step 7).
+
+    **Errors** use `application/problem+json` (RFC 9457) with an extra machine-readable `code`.
+  license:
+    name: MIT
+    identifier: MIT
 servers:
   - url: http://localhost:8080
-paths: {}
+    description: Local Docker Compose stack
+
+tags:
+  - name: merchants
+    description: Sellers that receive payments and own an API key.
+  - name: customers
+    description: Wallet holders that pay merchants.
+  - name: accounts
+    description: Ledger accounts and their balances.
+  - name: payments
+    description: Payment lifecycle, each step backed by ledger postings.
+
+security:
+  - merchantApiKey: []
+
+paths:
+  /v1/merchants:
+    post:
+      tags: [merchants]
+      operationId: createMerchant
+      summary: Create a merchant and its MERCHANT_PAYABLE account
+      description: |
+        Self-service sign-up for the demo, so it needs no API key. The response holds the
+        merchant's API key; it is shown only here.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMerchantRequest'
+      responses:
+        '201':
+          description: Merchant created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/customers:
+    post:
+      tags: [customers]
+      operationId: createCustomer
+      summary: Create a customer wallet and its three accounts
+      description: |
+        Creates CUSTOMER_PENDING, CUSTOMER_AVAILABLE and CUSTOMER_HELD accounts. The customer
+        belongs to the calling merchant, and only that merchant can charge it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomerRequest'
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/accounts/{account_id}/balance:
+    get:
+      tags: [accounts]
+      operationId: getAccountBalance
+      summary: Balance calculated from postings
+      description: |
+        Shown in the account's natural direction: a customer wallet holding 10.00 USD returns
+        1000. A wallet can be negative after a late ACH return. Only accounts of the calling
+        merchant and its customers are visible.
+      parameters:
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Current balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/payments:
+    post:
+      tags: [payments]
+      operationId: createPayment
+      summary: Create a payment in state CREATED
+      description: No money moves until the payment is authorized.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+      responses:
+        '201':
+          description: Payment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/payments/{payment_id}:
+    get:
+      tags: [payments]
+      operationId: getPayment
+      summary: Current state of a payment
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/payments/{payment_id}/authorize:
+    post:
+      tags: [payments]
+      operationId: authorizePayment
+      summary: Hold the amount on the customer's wallet (CREATED -> AUTHORIZED or DECLINED)
+      description: |
+        Moves the amount from CUSTOMER_AVAILABLE to CUSTOMER_HELD. If the available balance is
+        too low, the payment becomes DECLINED with `decline_code: insufficient_funds`. A decline
+        is a normal result: it returns 200 and is stored, it is not an error.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Payment is AUTHORIZED or DECLINED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/payments/{payment_id}/capture:
+    post:
+      tags: [payments]
+      operationId: capturePayment
+      summary: Capture all or part of the hold (AUTHORIZED -> CAPTURED)
+      description: |
+        One capture per payment. The captured amount, minus the platform fee, goes to the
+        merchant's MERCHANT_PAYABLE; the fee goes to FEE_REVENUE. A partial capture releases the
+        rest of the hold back to CUSTOMER_AVAILABLE in the same transaction.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AmountRequest'
+      responses:
+        '200':
+          description: Payment is CAPTURED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/payments/{payment_id}/void:
+    post:
+      tags: [payments]
+      operationId: voidPayment
+      summary: Release the whole hold (AUTHORIZED -> VOIDED)
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Payment is VOIDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/payments/{payment_id}/refund:
+    post:
+      tags: [payments]
+      operationId: refundPayment
+      summary: Return captured money to the customer (-> PARTIALLY_REFUNDED or REFUNDED)
+      description: |
+        Moves money from MERCHANT_PAYABLE back to CUSTOMER_AVAILABLE. The platform keeps its fee,
+        so the merchant returns the full refunded amount. Several partial refunds are allowed;
+        their total can never exceed the captured amount. Fails with 409
+        `insufficient_merchant_balance` if the merchant has already withdrawn the money.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AmountRequest'
+      responses:
+        '200':
+          description: Payment is PARTIALLY_REFUNDED or REFUNDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
 components:
   securitySchemes:
     merchantApiKey:
       type: http
       scheme: bearer
-    internalApiKey:
-      type: apiKey
+      description: Merchant API key returned by `POST /v1/merchants`.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
       in: header
-      name: X-Internal-Key
+      required: true
+      description: Unique per logical operation, chosen by the client (a UUID is a good choice).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    PaymentId:
+      name: payment_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    Currency:
+      type: string
+      description: ISO 4217 code. The MVP accepts USD only.
+      enum: [USD]
+
+    MinorUnits:
+      type: integer
+      format: int64
+      description: Amount in minor units (cents).
+
+    CreateMerchantRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    MerchantCreated:
+      type: object
+      required: [id, name, api_key, payable_account_id, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        api_key:
+          type: string
+          description: Shown only once. Store it; it cannot be retrieved again.
+        payable_account_id:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+
+    CreateCustomerRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    Customer:
+      type: object
+      required: [id, merchant_id, name, status, accounts, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, RESTRICTED]
+          description: RESTRICTED after a late ACH return pushed the wallet below zero.
+        accounts:
+          type: object
+          required: [pending, available, held]
+          properties:
+            pending:
+              type: integer
+              format: int64
+            available:
+              type: integer
+              format: int64
+            held:
+              type: integer
+              format: int64
+        created_at:
+          type: string
+          format: date-time
+
+    Balance:
+      type: object
+      required: [account_id, code, currency, amount]
+      properties:
+        account_id:
+          type: integer
+          format: int64
+        code:
+          type: string
+          enum: [BANK_CASH, ACH_RECEIVABLE, CUSTOMER_PENDING, CUSTOMER_AVAILABLE, CUSTOMER_HELD,
+                 MERCHANT_PAYABLE, PAYOUT_IN_TRANSIT, FEE_REVENUE]
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          $ref: '#/components/schemas/MinorUnits'
+
+    CreatePaymentRequest:
+      type: object
+      required: [customer_id, amount, currency]
+      additionalProperties: false
+      properties:
+        customer_id:
+          type: string
+          format: uuid
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/MinorUnits'
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/Currency'
+        description:
+          type: string
+          maxLength: 500
+
+    AmountRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/MinorUnits'
+          minimum: 1
+          description: Omit to use the full remaining amount.
+
+    PaymentStatus:
+      type: string
+      enum: [CREATED, AUTHORIZED, DECLINED, CAPTURED, VOIDED, PARTIALLY_REFUNDED, REFUNDED]
+
+    Payment:
+      type: object
+      required: [id, merchant_id, customer_id, amount, currency, status, captured_amount,
+                 refunded_amount, fee_amount, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/MinorUnits'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        description:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        decline_code:
+          type: [string, 'null']
+          enum: [insufficient_funds, customer_restricted, null]
+        captured_amount:
+          $ref: '#/components/schemas/MinorUnits'
+        refunded_amount:
+          $ref: '#/components/schemas/MinorUnits'
+        fee_amount:
+          $ref: '#/components/schemas/MinorUnits'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details with a machine-readable `code`.
+      required: [title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          default: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        code:
+          type: string
+          description: Stable error code to branch on.
+          examples: [invalid_state_transition]
+
+  responses:
+    BadRequest:
+      description: |
+        Malformed request. Codes: `validation_error`, `missing_idempotency_key`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Missing or unknown API key. Code `unauthorized`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: |
+        The resource does not exist or belongs to another merchant. Code `not_found`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: |
+        The request does not fit the current state. Codes: `invalid_state_transition`,
+        `insufficient_merchant_balance`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnprocessableEntity:
+      description: |
+        Well-formed but not allowed. Codes: `unsupported_currency`, `amount_exceeds_authorized`,
+        `amount_exceeds_refundable`, `idempotency_key_reused`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

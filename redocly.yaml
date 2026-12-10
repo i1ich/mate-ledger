@@ -1,0 +1,6 @@
+# Lint rules for api/openapi.yaml (run in CI and by `make api-lint`).
+extends:
+  - recommended
+rules:
+  # The local Compose server is the only real server of this project.
+  no-server-example.com: off

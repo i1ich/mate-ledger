@@ -1,5 +1,5 @@
 # mate-ledger developer commands. Run from WSL2 (see docs/roadmap.md, Evening 0).
-.PHONY: help db-up db-down db-reset psql up down test go-test verify demo
+.PHONY: help db-up db-down db-reset psql up down test go-test api-lint verify demo
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -29,7 +29,10 @@ test: ## Java tests (Testcontainers, needs Docker) - available from step 1
 go-test: ## Go tests with the race detector - available from step 9
 	cd go && go test -race ./...
 
-verify: test go-test ## Everything CI runs
+api-lint: ## Lint the OpenAPI contract
+	npx --yes @redocly/cli@2.90.0 lint api/openapi.yaml
+
+verify: api-lint test go-test ## Everything CI runs
 
 demo: ## End-to-end demo - available from step 20
 	@echo "make demo is implemented in step 20 (see docs/roadmap.md)"; exit 1

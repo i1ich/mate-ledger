@@ -9,6 +9,14 @@ permissions:
   contents: read
 
 jobs:
+  api:
+    name: api (OpenAPI lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint OpenAPI contract
+        run: npx --yes @redocly/cli@2.90.0 lint api/openapi.yaml
+
   core:
     name: core (Java)
     runs-on: ubuntu-latest
