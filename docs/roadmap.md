@@ -246,8 +246,8 @@ Commit: `feat(outbox): write outbox events in the same transaction as state chan
 ### Milestone v0.1
 
 - [x] README first draft: disclaimer line, how to run, ledger table, state diagram.
-- [ ] CI green on `main`.
-- [~] `git tag -a v0.1 -m "Ledger, payments, idempotency, outbox"` and push the tag. Tag created locally; push pending.
+- [x] CI green on `main`.
+- [x] `git tag -a v0.1 -m "Ledger, payments, idempotency, outbox"` and push the tag.
 
 ---
 
