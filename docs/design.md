@@ -172,6 +172,29 @@ is unaffected.
 
 **Limits.** Request bodies over 1 MiB are rejected with 413 on idempotent paths.
 
+## Outbox
+
+Table `core.outbox_event` (`id`, `aggregate_type`, `aggregate_id`, `event_type`, `payload jsonb`,
+`created_at`). `Outbox.publish(...)` is the only writer and is `Propagation.MANDATORY`: called
+without an open transaction it fails, so an event can never be written for a change that is not
+in the same transaction. `PaymentService` calls it last in every transition, so a rollback (for
+example a commit-time failure) removes the event together with the postings and the new status.
+Nothing is sent from core; the Go dispatcher reads the table.
+
+| Transition | `event_type` | Extra payload |
+|---|---|---|
+| create | `payment.created` | |
+| authorize | `payment.authorized` | |
+| authorize, insufficient funds | `payment.declined` | `payment.decline_code` |
+| capture | `payment.captured` | |
+| void | `payment.voided` | |
+| refund (partial or full) | `payment.refunded` | `refund.id`, `refund.amount`; `payment.status` tells partial from full |
+
+Payload: `{"payment": {<same JSON as the API response>}}`, so a webhook consumer gets a snapshot
+of the payment right after the change. `aggregate_id` is text so later aggregates (deposits,
+payouts) need not be UUIDs. Rejected requests (409, 422, 404) change nothing and write no event.
+`created_at` is indexed because the dispatcher scans a recent window (step 10).
+
 ## Webhooks
 
 TBD in steps 10-14.

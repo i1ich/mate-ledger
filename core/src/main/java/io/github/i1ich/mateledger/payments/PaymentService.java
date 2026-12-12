@@ -12,10 +12,12 @@ import io.github.i1ich.mateledger.ledger.CustomerAccounts;
 import io.github.i1ich.mateledger.ledger.JournalEntry;
 import io.github.i1ich.mateledger.ledger.Ledger;
 import io.github.i1ich.mateledger.ledger.Posting;
+import io.github.i1ich.mateledger.outbox.Outbox;
 import io.github.i1ich.mateledger.parties.CustomerDirectory;
 import io.github.i1ich.mateledger.web.ApiException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Lock order, the same in every transition: first the payment row, then the accounts that are
  * debited (ascending id, inside {@link Ledger#lockAccounts}), then read balances, then post.
  * One fixed order means no deadlocks; locking before reading means no overspending.
+ *
+ * <p>Every state change also writes exactly one outbox event, last, in the same transaction
+ * (see {@link #emit}): the event exists if and only if the change committed.
  */
 @Service
 public class PaymentService {
@@ -38,14 +43,16 @@ public class PaymentService {
     private final Accounts accounts;
     private final Ledger ledger;
     private final FeePolicy fees;
+    private final Outbox outbox;
 
     PaymentService(PaymentRepository payments, CustomerDirectory customers, Accounts accounts, Ledger ledger,
-                   FeePolicy fees) {
+                   FeePolicy fees, Outbox outbox) {
         this.payments = payments;
         this.customers = customers;
         this.accounts = accounts;
         this.ledger = ledger;
         this.fees = fees;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -56,7 +63,7 @@ public class PaymentService {
         if (customers.statusFor(customerId, merchantId).isEmpty()) {
             throw ApiException.notFound("customer");
         }
-        return payments.insert(merchantId, customerId, amount, currency, description);
+        return emit("payment.created", payments.insert(merchantId, customerId, amount, currency, description));
     }
 
     @Transactional(readOnly = true)
@@ -85,7 +92,7 @@ public class PaymentService {
         ledger.post(new JournalEntry("PAYMENT_AUTHORIZED", p.id().toString(), List.of(
                 Posting.debit(wallet.available(), p.amount(), p.currency()),
                 Posting.credit(wallet.held(), p.amount(), p.currency()))));
-        return payments.update(withStatus(p, AUTHORIZED), p.status());
+        return emit("payment.authorized", payments.update(withStatus(p, AUTHORIZED), p.status()));
     }
 
     /** AUTHORIZED -> CAPTURED. A partial capture releases the rest of the hold in the same transaction. */
@@ -119,7 +126,7 @@ public class PaymentService {
 
         Payment next = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(), p.description(),
                 CAPTURED, null, capture, fee, 0, p.createdAt(), p.updatedAt());
-        return payments.update(next, p.status());
+        return emit("payment.captured", payments.update(next, p.status()));
     }
 
     /** AUTHORIZED -> VOIDED: the whole hold goes back to the wallet. */
@@ -133,7 +140,7 @@ public class PaymentService {
         ledger.post(new JournalEntry("PAYMENT_VOIDED", p.id().toString(), List.of(
                 Posting.debit(wallet.held(), p.amount(), p.currency()),
                 Posting.credit(wallet.available(), p.amount(), p.currency()))));
-        return payments.update(withStatus(p, VOIDED), p.status());
+        return emit("payment.voided", payments.update(withStatus(p, VOIDED), p.status()));
     }
 
     /**
@@ -166,7 +173,11 @@ public class PaymentService {
         Payment updated = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(),
                 p.description(), next, null, p.capturedAmount(), p.feeAmount(), p.refundedAmount() + refund,
                 p.createdAt(), p.updatedAt());
-        return payments.update(updated, p.status());
+        Payment saved = payments.update(updated, p.status());
+        outbox.publish("payment", saved.id().toString(), "payment.refunded", Map.of(
+                "payment", PaymentResponse.of(saved),
+                "refund", Map.of("id", refundId, "amount", refund)));
+        return saved;
     }
 
     private Payment load(UUID merchantId, UUID paymentId) {
@@ -180,7 +191,13 @@ public class PaymentService {
     private Payment decline(Payment p, String declineCode) {
         Payment declined = new Payment(p.id(), p.merchantId(), p.customerId(), p.amount(), p.currency(),
                 p.description(), DECLINED, declineCode, 0, 0, 0, p.createdAt(), p.updatedAt());
-        return payments.update(declined, p.status());
+        return emit("payment.declined", payments.update(declined, p.status()));
+    }
+
+    /** Writes the event for a state change that was just saved; returns the payment for chaining. */
+    private Payment emit(String eventType, Payment saved) {
+        outbox.publish("payment", saved.id().toString(), eventType, Map.of("payment", PaymentResponse.of(saved)));
+        return saved;
     }
 
     private static Payment withStatus(Payment p, PaymentStatus status) {

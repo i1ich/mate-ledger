@@ -235,9 +235,9 @@ Commit: `feat(idempotency): idempotency keys for all v1 writes`
 - No sending from core: the Go dispatcher reads this table.
 
 Tests first:
-- [ ] Each state transition writes exactly one event with the right type and payload.
-- [ ] A rolled-back transition writes no event.
-- [ ] 10 parallel requests with one idempotency key -> 1 payment, 1 `payment.created` event.
+- [x] Each state transition writes exactly one event with the right type and payload.
+- [x] A rolled-back transition writes no event.
+- [x] 10 parallel requests with one idempotency key -> 1 payment, 1 `payment.created` event.
 
 Acceptance (Evening 3 "Done when"): every idempotency row has a test; the 10-parallel test is green.
 
