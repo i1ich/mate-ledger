@@ -217,13 +217,13 @@ Goal: a retried request never moves money twice; every state change has exactly 
 - Keys expire after 24 h (cleanup job; documented, not required for v0.1).
 
 Tests first, one per row of the PLAN.md §6 idempotency table:
-- [ ] No key -> 400 problem.
-- [ ] New key -> processed, response stored.
-- [ ] Same key, same body -> identical stored response, no new postings.
-- [ ] Same key, different body -> 422 `idempotency_key_reused`.
-- [ ] Same key in parallel -> one processing, all callers get the same response.
-- [ ] Server error (injected exception) -> rollback, key is free, retry succeeds.
-- [ ] A `DECLINED` result is stored and replayed (it is a committed result).
+- [x] No key -> 400 problem.
+- [x] New key -> processed, response stored.
+- [x] Same key, same body -> identical stored response, no new postings.
+- [x] Same key, different body -> 422 `idempotency_key_reused`.
+- [x] Same key in parallel -> one processing, all callers get the same response.
+- [x] Server error (injected exception) -> rollback, key is free, retry succeeds.
+- [x] A `DECLINED` result is stored and replayed (it is a committed result).
 
 Commit: `feat(idempotency): idempotency keys for all v1 writes`
 

@@ -15,7 +15,9 @@ info:
 
     **Idempotency.** Every `/v1` write requires an `Idempotency-Key` header. Repeating a request
     with the same key and body returns the stored response; the same key with a different body
-    returns 422 `idempotency_key_reused`. Enforced from v0.1 (roadmap step 7).
+    returns 422 `idempotency_key_reused`. Only successful (2xx) responses are stored; a replay
+    carries the header `Idempotent-Replayed: true`. After any error the key is free again.
+    `POST /v1/merchants` requires the header but is not replayed.
 
     **Errors** use `application/problem+json` (RFC 9457) with an extra machine-readable `code`.
   license:

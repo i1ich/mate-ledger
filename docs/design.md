@@ -135,7 +135,42 @@ against 100 scenario runs 5 rounds per test run.
 
 ## Idempotency
 
-TBD in step 7.
+Implemented once for every `POST /v1/**`, in `IdempotencyFilter` (package `idempotency`), not per
+endpoint. Table `core.idempotency_key`, primary key `(merchant_id, key)`.
+
+**Flow.** The filter authenticates the key itself, then opens **one transaction** around the whole
+request (the services' `@Transactional` methods join it):
+
+1. `INSERT ... ON CONFLICT DO NOTHING` claims the key.
+2. Claimed: the controller runs, the 2xx response is stored in the key row, commit. The response
+   bytes are sent only after the commit succeeded.
+3. Not claimed: this insert waited on the unique index while another request held the key.
+   After that request committed, read the stored row: same request hash gives the stored response
+   (header `Idempotent-Replayed: true`), a different hash gives 422 `idempotency_key_reused`.
+   If the other request rolled back, the insert simply succeeds and this request proceeds.
+
+**Request hash** = SHA-256 of `method \n path \n canonical body`. The body is re-serialized with
+sorted keys and no whitespace, so reordered fields or pretty-printing on a retry still match.
+
+**What is stored.** Only 2xx responses. A decline for insufficient funds is a 200 and is stored and
+replayed. Any 4xx or 5xx rolls everything back including the key row, so the client can retry with
+the same key (for a 4xx, after fixing the request). Consequence: a replayed key never returns an
+old error, only an old success.
+
+**Order of checks.** 401 (API key) comes before 400 (`missing_idempotency_key`), because the key
+is scoped to the merchant. The header must be 1-255 characters.
+
+**`POST /v1/merchants` is the exception.** The header is required, but the response is not stored
+or replayed: there is no merchant to scope the key to yet, and replaying would mean keeping the
+plaintext API key in the database, which contradicts "stored only as a hash". A retried sign-up
+creates a second merchant. No money moves in sign-up, so the "never moves money twice" guarantee
+is unaffected.
+
+**Expiry.** Keys are meant to live 24 h. The cleanup job is not built in v0.1; it would be
+`DELETE FROM core.idempotency_key WHERE created_at < now() - interval '24 hours'` (index on
+`created_at` exists). Until then a key is valid forever.
+
+**Limits.** Request bodies over 1 MiB are rejected with 413 on idempotent paths.
 
 ## Webhooks
 

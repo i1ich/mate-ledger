@@ -20,23 +20,23 @@ import org.springframework.boot.test.web.server.LocalServerPort;
  * Every test gets a fresh merchant and customer created through the API, and a wallet seeded
  * with a direct ledger entry (deposits arrive in Evening 6).
  */
-abstract class PaymentsTestBase extends IntegrationTest {
+public abstract class PaymentsTestBase extends IntegrationTest {
 
-    static final long FEE_BPS = 200; // 2%, from application.yml
+    protected static final long FEE_BPS = 200; // 2%, from application.yml
 
     @LocalServerPort
-    int port;
+    protected int port;
 
     @Autowired
-    Ledger ledger;
+    protected Ledger ledger;
 
-    ApiClient api;
-    String apiKey;
-    String merchantId;
-    long merchantPayable;
-    String customerId;
-    long available;
-    long held;
+    protected ApiClient api;
+    protected String apiKey;
+    protected String merchantId;
+    protected long merchantPayable;
+    protected String customerId;
+    protected long available;
+    protected long held;
 
     @BeforeEach
     void merchantAndCustomer() {
@@ -55,46 +55,46 @@ abstract class PaymentsTestBase extends IntegrationTest {
         held = customer.body().get("accounts").get("held").asLong();
     }
 
-    void seedWallet(long amount) {
+    protected void seedWallet(long amount) {
         ledger.post(new JournalEntry("TEST_SEED", UUID.randomUUID().toString(), List.of(
                 Posting.debit(platformAccount("BANK_CASH"), amount, "USD"),
                 Posting.credit(available, amount, "USD"))));
     }
 
     /** Merchant income from elsewhere, e.g. other sales: needed to refund the fee the platform keeps. */
-    void creditMerchant(long amount) {
+    protected void creditMerchant(long amount) {
         ledger.post(new JournalEntry("TEST_SEED", UUID.randomUUID().toString(), List.of(
                 Posting.debit(platformAccount("BANK_CASH"), amount, "USD"),
                 Posting.credit(merchantPayable, amount, "USD"))));
     }
 
     /** Simulates a payout that already left the platform (payouts arrive in Evening 6). */
-    void drainMerchant(long amount) {
+    protected void drainMerchant(long amount) {
         ledger.post(new JournalEntry("TEST_DRAIN", UUID.randomUUID().toString(), List.of(
                 Posting.debit(merchantPayable, amount, "USD"),
                 Posting.credit(platformAccount("BANK_CASH"), amount, "USD"))));
     }
 
-    long platformAccount(String code) {
+    protected long platformAccount(String code) {
         return jdbc.sql("SELECT id FROM core.account WHERE code = ? AND owner_type = 'PLATFORM' AND currency = 'USD'")
                 .param(code).query(Long.class).single();
     }
 
-    long balance(long accountId) {
+    protected long balance(long accountId) {
         return ledger.balance(accountId).amount();
     }
 
-    Response createPayment(long amount) {
+    protected Response createPayment(long amount) {
         Response r = api.post("/v1/payments", apiKey, Map.of("customer_id", customerId, "amount", amount, "currency", "USD"));
         assertThat(r.status()).as(r.body().toString()).isEqualTo(201);
         return r;
     }
 
-    Response action(String paymentId, String action) {
+    protected Response action(String paymentId, String action) {
         return action(paymentId, action, null);
     }
 
-    Response action(String paymentId, String action, Long amount) {
+    protected Response action(String paymentId, String action, Long amount) {
         Map<String, Object> body = new HashMap<>();
         if (amount != null) {
             body.put("amount", amount);
@@ -103,7 +103,7 @@ abstract class PaymentsTestBase extends IntegrationTest {
     }
 
     /** Payment created and authorized against a freshly seeded wallet. */
-    String authorizedPayment(long seed, long amount) {
+    protected String authorizedPayment(long seed, long amount) {
         seedWallet(seed);
         String id = createPayment(amount).str("id");
         Response r = action(id, "authorize");
@@ -112,7 +112,7 @@ abstract class PaymentsTestBase extends IntegrationTest {
     }
 
     /** Journal entries posted for this payment (any entry type). */
-    List<String> entryTypesFor(String paymentId) {
+    protected List<String> entryTypesFor(String paymentId) {
         return jdbc.sql("""
                 SELECT entry_type FROM core.journal_entry
                 WHERE reference = :id
