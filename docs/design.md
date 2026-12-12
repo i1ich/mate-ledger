@@ -157,6 +157,8 @@ replayed. Any 4xx or 5xx rolls everything back including the key row, so the cli
 the same key (for a 4xx, after fixing the request). Consequence: a replayed key never returns an
 old error, only an old success.
 
+Failed attempts leave no trace for now; monitoring for them is in [TODO.md](../TODO.md).
+
 **Order of checks.** 401 (API key) comes before 400 (`missing_idempotency_key`), because the key
 is scoped to the merchant. The header must be 1-255 characters.
 
