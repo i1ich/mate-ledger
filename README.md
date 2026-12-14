@@ -5,8 +5,8 @@
 Payments core built from scratch: double-entry ledger, idempotent payment API, signed webhooks
 with retries, simulated ACH rail and bank reconciliation. Java 21, Spring Boot, PostgreSQL, Go.
 
-**Status:** v0.1 (ledger, payment API, idempotency, transactional outbox) plus at-least-once
-webhook delivery in Go. Signatures, backoff, ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
+**Status:** v0.2: ledger, payment API, idempotency, transactional outbox, and signed webhooks with
+retries in Go. The ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
 [docs/roadmap.md](docs/roadmap.md) for the build order and acceptance criteria.
 
 ## What it proves
@@ -64,6 +64,37 @@ the stored response; with a different body it returns 422. Each state change wri
 `outbox_event` row in the same transaction. Details: [docs/design.md](docs/design.md), API
 contract: [api/openapi.yaml](api/openapi.yaml).
 
+## Webhooks
+
+Register a URL with `POST /v1/webhook-endpoints` and keep the `secret` from the response. Every
+state change of your payments arrives as a `POST` with
+`{"id", "type", "created_at", "data"}`.
+
+- **At least once, unordered.** Deduplicate by `id`.
+- **Retries.** Anything but a 2xx is retried with exponential backoff and full jitter. After 8
+  attempts the delivery is `DEAD`; replay it with
+  `docker compose run --rm webhook-dispatcher replay <delivery id>`.
+- **No redirects, public addresses only** (`--allow-private` lifts the second for local use).
+
+### Verifying the signature
+
+`Mate-Signature: t=<unix seconds>,v1=<hex>` is HMAC-SHA256 over `<t>.<raw body>`. For 24 hours
+after `rotate-secret` there are two `v1` values, and either may match.
+
+```python
+import hashlib, hmac, time
+
+def verify(header: str, body: bytes, secret: str, tolerance: int = 300) -> bool:
+    parts = [item.split("=", 1) for item in header.split(",")]
+    t = next(value for key, value in parts if key == "t")
+    if abs(time.time() - int(t)) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), t.encode() + b"." + body, hashlib.sha256).hexdigest()
+    return any(key == "v1" and hmac.compare_digest(value, expected) for key, value in parts)
+```
+
+Use the raw bytes of the body, before any JSON parsing.
+
 ## Run locally
 
 ```bash
@@ -84,7 +115,9 @@ Ports are `MATE_DB_PORT` (5432), `MATE_CORE_PORT` (8080) and `MATE_SINK_PORT` (8
 | Double spend | `ConcurrentAuthorizationTest` |
 | Event lost on rollback / duplicated by retries | `OutboxTest` |
 | Dispatcher killed mid-send, two dispatchers at once | `go/internal/dispatcher` tests |
-| Merchant down for longer (backoff, dead letters, replay) | planned (step 13) |
+| Merchant down for longer (backoff, dead letters, replay) | `go/internal/dispatcher/retry_test.go` |
+| Forged or replayed webhook, secret rotation | `go/internal/signature`, `go/internal/sink` |
+| Endpoint redirecting or pointing into the private network | `go/internal/dispatcher/safety_test.go` |
 | Late return, reconciliation break | planned (steps 15-18) |
 
 ## License
