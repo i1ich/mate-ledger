@@ -242,12 +242,12 @@ Commit after each numbered step.
 
 ## 9. README checklist
 
-- [ ] First line: "A learning project: a simulated payments core. It does not process real money."
-- [ ] Architecture diagram, ledger table, payment state diagram
-- [ ] How to run, in 5 commands or fewer
-- [ ] Failure scenarios and the test that covers each: duplicate request, double spend, merchant down, late return, reconciliation break
-- [ ] "What I would change for production"
-- [ ] CI badge
+- [x] First line: "A learning project: a simulated payments core. It does not process real money."
+- [x] Architecture diagram, ledger table, payment state diagram
+- [x] How to run, in 5 commands or fewer
+- [x] Failure scenarios and the test that covers each: duplicate request, double spend, merchant down, late return, reconciliation break
+- [x] "What I would change for production"
+- [x] CI badge
 
 ## 10. Kickoff prompt for Claude Code
 

@@ -2,12 +2,26 @@
 
 > A learning project: a simulated payments core. It does not process real money.
 
+[![CI](https://github.com/i1ich/mate-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/i1ich/mate-ledger/actions/workflows/ci.yml)
+
 Payments core built from scratch: double-entry ledger, idempotent payment API, signed webhooks
 with retries, simulated ACH rail and bank reconciliation. Java 21, Spring Boot, PostgreSQL, Go.
 
-**Status:** v0.2: ledger, payment API, idempotency, transactional outbox, and signed webhooks with
-retries in Go. The ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
-[docs/roadmap.md](docs/roadmap.md) for the build order and acceptance criteria.
+A customer tops up a wallet by bank transfer, pays a merchant, and the merchant withdraws the
+money. Every movement is recorded in a double-entry ledger and checked against a bank statement.
+
+## Run it
+
+With Docker (with Compose), Go and make:
+
+```bash
+git clone https://github.com/i1ich/mate-ledger.git
+cd mate-ledger
+make demo
+```
+
+`make demo` starts the stack, runs the whole story and prints the balances and the one
+reconciliation break it planted. `make down` stops everything.
 
 ## What it proves
 
@@ -25,6 +39,8 @@ flowchart LR
   C --> DB[(PostgreSQL)]
   DB -->|outbox, read-only| W[webhook-dispatcher<br/>Go]
   W -->|signed POST| S[webhook-sink<br/>demo merchant]
+  C -->|batch CSV| B[bank-sim<br/>Go CLI]
+  B -->|results CSV + statement CSV| C
 ```
 
 Only the `ledger` package writes postings. Money is `BIGINT` minor units plus a currency code;
@@ -38,12 +54,22 @@ event.
 
 | Event | Debit | Credit |
 |---|---|---|
+| Deposit submitted, 100 | `ACH_RECEIVABLE` 100 | `CUSTOMER_PENDING` 100 |
+| Deposit settled: cash | `BANK_CASH` 100 | `ACH_RECEIVABLE` 100 |
+| Deposit settled: funds released | `CUSTOMER_PENDING` 100 | `CUSTOMER_AVAILABLE` 100 |
+| Deposit returned before settlement | `CUSTOMER_PENDING` 100 | `ACH_RECEIVABLE` 100 |
+| Deposit returned after settlement | `CUSTOMER_AVAILABLE` 100 | `BANK_CASH` 100 |
 | Authorize 100 | `CUSTOMER_AVAILABLE` 100 | `CUSTOMER_HELD` 100 |
-| Void | `CUSTOMER_HELD` 100 | `CUSTOMER_AVAILABLE` 100 |
+| Void (or release the uncaptured part) | `CUSTOMER_HELD` 100 | `CUSTOMER_AVAILABLE` 100 |
 | Capture 100, fee 2 | `CUSTOMER_HELD` 100 | `MERCHANT_PAYABLE` 98 + `FEE_REVENUE` 2 |
 | Refund 100 (fee is kept) | `MERCHANT_PAYABLE` 100 | `CUSTOMER_AVAILABLE` 100 |
+| Payout submitted 98 | `MERCHANT_PAYABLE` 98 | `PAYOUT_IN_TRANSIT` 98 |
+| Payout settled 98 | `PAYOUT_IN_TRANSIT` 98 | `BANK_CASH` 98 |
+| Payout returned before settlement | `PAYOUT_IN_TRANSIT` 98 | `MERCHANT_PAYABLE` 98 |
+| Payout returned after settlement | `BANK_CASH` 98 | `MERCHANT_PAYABLE` 98 |
 
-Deposits and payouts (ACH) are planned; the full table is in [PLAN.md](PLAN.md) section 5.
+A deposit returned after the money was spent leaves the wallet negative: it is posted anyway and
+the customer becomes `RESTRICTED`.
 
 ## Payment states
 
@@ -95,30 +121,55 @@ def verify(header: str, body: bytes, secret: str, tolerance: int = 300) -> bool:
 
 Use the raw bytes of the body, before any JSON parsing.
 
-## Run locally
+## Bank files and reconciliation
+
+Deposits and payouts wait as pending until the bank answers. `POST /internal/ach/batches` writes
+the batch CSV, `bank-sim` returns a results file and a statement, and core loads both
+idempotently. `POST /internal/recon/runs?date=` then matches the statement to the `BANK_CASH`
+postings and reports `MISSING_IN_BANK`, `MISSING_IN_LEDGER`, `AMOUNT_MISMATCH` or `DUPLICATE`.
+`bank-sim --inject <type>` produces each of them on demand.
+
+## Development
 
 ```bash
-make db-up   # PostgreSQL 17 in Docker
-make test    # Java tests against real PostgreSQL (Testcontainers, needs Docker)
+make test    # Java tests against real PostgreSQL (JDK 21; Testcontainers needs Docker)
 make go-test # Go tests with the race detector (Go and gcc; also needs Docker)
-make e2e     # start the whole stack, capture a payment, expect the webhook at the sink
+make e2e     # whole stack: a webhook arrives, each injected bank error is one break
 ```
 
-Ports are `MATE_DB_PORT` (5432), `MATE_CORE_PORT` (8080) and `MATE_SINK_PORT` (8090).
+Ports are `MATE_DB_PORT` (5432), `MATE_CORE_PORT` (8080), `MATE_SINK_PORT` (8090) and
+`MATE_METRICS_PORT` (9100). Metrics, logs and what to do when something breaks:
+[docs/runbook.md](docs/runbook.md).
 
 ## Failure scenarios and their tests
 
-| Scenario | Test |
-|---|---|
-| Unbalanced entry, update, duplicate reference | `LedgerConstraintsTest` |
-| Duplicate request | `IdempotencyTest` |
-| Double spend | `ConcurrentAuthorizationTest` |
-| Event lost on rollback / duplicated by retries | `OutboxTest` |
-| Dispatcher killed mid-send, two dispatchers at once | `go/internal/dispatcher` tests |
-| Merchant down for longer (backoff, dead letters, replay) | `go/internal/dispatcher/retry_test.go` |
-| Forged or replayed webhook, secret rotation | `go/internal/signature`, `go/internal/sink` |
-| Endpoint redirecting or pointing into the private network | `go/internal/dispatcher/safety_test.go` |
-| Late return, reconciliation break | planned (steps 15-18) |
+| Scenario | What happens | Test |
+|---|---|---|
+| Unbalanced entry, update, duplicate reference | PostgreSQL refuses it | `LedgerConstraintsTest` |
+| Duplicate request | the stored response is returned, money moves once | `IdempotencyTest` |
+| Double spend | 20 parallel payments against money for 10: exactly 10 succeed | `ConcurrentAuthorizationTest` |
+| Event lost on rollback or doubled by retries | one event per committed change | `OutboxTest` |
+| Dispatcher killed mid-send, two at once | the lease expires and the event is sent again | `go/internal/dispatcher/delivery_test.go` |
+| Merchant down | backoff, dead letter, replay | `go/internal/dispatcher/retry_test.go` |
+| Forged or replayed webhook, secret rotation | signature check fails | `go/internal/signature`, `go/internal/sink` |
+| Endpoint redirecting or pointing into the private network | refused | `go/internal/dispatcher/safety_test.go` |
+| Late return | the wallet goes negative, the customer is restricted | `BankFileLoadingTest` |
+| Same bank file loaded twice | nothing changes | `BankFileLoadingTest` |
+| Reconciliation break | each kind is exactly one break | `ReconciliationTest`, `go/e2e/recon_test.go` |
+
+## What I would change for production
+
+- **Balances:** summing all postings gets slower for ever; add balance snapshots, verified against
+  the journal.
+- **Secrets and keys:** webhook secrets and bank account numbers are stored in plain text; encrypt
+  them with a KMS. One static `/internal` key becomes per-operator identities with an audit trail.
+- **Bank connection:** real files (NACHA) over SFTP, scheduled, with alerts for a file that did not
+  arrive; matching across dates for movements the bank books a day late.
+- **Corrections:** an approved, four-eyes endpoint for reversing entries, and a way to lift a
+  customer restriction.
+- **Operations:** the idempotency key cleanup job, retries that survive hours of merchant downtime,
+  HTTPS-only endpoints, metrics and `/internal` on a management network, alerting on the gauges.
+- **Scale:** a partitioned outbox and journal; a queue if polling the database stops being enough.
 
 ## License
 

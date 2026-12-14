@@ -61,6 +61,8 @@ jobs:
           cache-dependency-path: go/go.sum
       - name: Capture a payment and expect the webhook
         run: make e2e
+      - name: Demo story
+        run: make demo
       - name: Service logs
         if: failure()
         run: docker compose logs --no-color

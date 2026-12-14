@@ -452,14 +452,16 @@ Commit: `feat(ops): metrics, correlation ids and runbook`
 - README completed per PLAN.md §9; `docs/design.md` explains the main decisions.
 
 Acceptance (Evening 7 "Done when"):
-- [ ] Each injected error produces exactly one break of the right type.
-- [ ] `make demo` works from a fresh `git clone` in WSL2 with only Docker, JDK 21, Go, make installed.
+- [x] Each injected error produces exactly one break of the right type.
+- [~] `make demo` works from a fresh `git clone` in WSL2 with only Docker, JDK 21, Go, make installed.
+      Checked from a fresh clone in a Linux container (Docker, Go, make). **Left:** run it in WSL2 itself
+      (needs Docker Desktop WSL integration, see Evening 0).
 
 Commit: `docs: README, design notes and make demo`
 
 ### Milestone v1.0
 
-- [ ] All README checklist items in PLAN.md §9 ticked.
+- [x] All README checklist items in PLAN.md §9 ticked.
 - [ ] `git tag -a v1.0` and push.
 
 ---
