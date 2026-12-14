@@ -19,7 +19,14 @@ services:
       timeout: 3s
       retries: 30
 
-  # core, webhook-dispatcher and webhook-sink are added in steps 1, 9 and 11.
+  # Demo merchant. Make it fail with PUT /admin/mode, or with flags: --down, --fail-rate, --slow.
+  webhook-sink:
+    build:
+      context: ./go
+      args:
+        CMD: webhook-sink
+    ports:
+      - "${MATE_SINK_PORT:-8090}:8090"
 
 volumes:
   pgdata:

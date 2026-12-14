@@ -264,7 +264,7 @@ Goal: a merchant outage does not lose webhooks (part 1: at-least-once delivery).
 - Add to `docker-compose.yml`.
 
 Tests first:
-- [ ] Sink returns configured failure codes; `go test -race ./...` green.
+- [x] Sink returns configured failure codes; `go test -race ./...` green.
 
 Commit: `feat(go): webhook-sink with on-demand failures`
 
