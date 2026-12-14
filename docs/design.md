@@ -351,7 +351,38 @@ after all the settlements.
 
 ## Reconciliation
 
-TBD in step 18.
+`POST /internal/recon/runs?date=` compares the statement lines of a business date with the
+`BANK_CASH` postings of that date, by reference and signed amount (money in is positive on both
+sides).
+
+**Business date** (`V8__reconciliation.sql`). The bank's date is not the date a file was loaded, so
+`journal_entry` got a nullable `business_date`: entries caused by a results line carry that line's
+date. An entry without one (none in normal operation touches cash) counts on the UTC date it was
+written. Adding the column changes no row, so the journal stays append-only.
+
+**Matching** (`Matcher`, no database): exact matches first, so a wrong line cannot take another
+line's posting. Then, for each line left over:
+
+| Line left over | Break |
+|---|---|
+| repeats a `(reference, amount)` already seen | `DUPLICATE` |
+| an unmatched posting has its reference and direction | `AMOUNT_MISMATCH` (one break, both sides) |
+| otherwise | `MISSING_IN_LEDGER` |
+
+A posting with no line is `MISSING_IN_BANK`.
+
+**Re-running** is safe. A break is identified by `(date, type, statement line, posting)`, so the
+same difference is stored once. An open break a later run no longer finds (the statement arrived in
+a second file) becomes `CLEARED`; a `RESOLVED` one stays resolved. A run holds the same advisory
+lock as file loading, so it never reads a half-applied day.
+
+**Fault injection.** `bank-sim settle --inject missing-in-bank|missing-in-ledger|amount-mismatch|duplicate`
+spoils one thing in the statement and leaves the results file right. The duplicate gets a new line
+id: core drops a repeated id, and that is loading idempotency, not a bank error. `go/e2e` runs each
+kind through the whole stack and expects exactly one break of that type.
+
+**Limits.** A statement line dated differently from its results line shows as one
+`MISSING_IN_BANK` and one `MISSING_IN_LEDGER` on two dates; there is no matching across dates.
 
 ## Deviations from PLAN.md
 

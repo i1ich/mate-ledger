@@ -424,9 +424,9 @@ Commit: `feat(ach): load bank results and statements idempotently`
 - `bank-sim --inject <type>` produces each break type in the statement.
 
 Tests first:
-- [ ] Clean day -> 0 breaks.
-- [ ] Each `--inject` type -> exactly one break of that type.
-- [ ] Resolve without a reason -> 400.
+- [x] Clean day -> 0 breaks.
+- [x] Each `--inject` type -> exactly one break of that type.
+- [x] Resolve without a reason -> 400.
 
 Commit: `feat(recon): reconcile bank statement against BANK_CASH postings`
 

@@ -51,15 +51,15 @@ class BankResults {
         long cash = accounts.platform("BANK_CASH", d.currency());
         if (line.outcome() == BankCsv.Outcome.SETTLED) {
             ledger.lockAccounts(wallet.pending());
-            post("DEPOSIT_SETTLED_CASH", d.id(), cash, receivable, d.amount(), d.currency());
-            post("DEPOSIT_FUNDS_RELEASED", d.id(), wallet.pending(), wallet.available(), d.amount(), d.currency());
+            post(line, "DEPOSIT_SETTLED_CASH", cash, receivable);
+            post(line, "DEPOSIT_FUNDS_RELEASED", wallet.pending(), wallet.available());
         } else if (!late) {
             ledger.lockAccounts(wallet.pending());
-            post("DEPOSIT_RETURNED", d.id(), wallet.pending(), receivable, d.amount(), d.currency());
+            post(line, "DEPOSIT_RETURNED", wallet.pending(), receivable);
         } else {
             // The one debit that may overdraw a wallet: the bank has already taken the money back.
             ledger.lockAccounts(wallet.available());
-            post("DEPOSIT_RETURNED_AFTER_SETTLEMENT", d.id(), wallet.available(), cash, d.amount(), d.currency());
+            post(line, "DEPOSIT_RETURNED_AFTER_SETTLEMENT", wallet.available(), cash);
             if (ledger.balance(wallet.available()).amount() < 0) {
                 customers.restrict(d.customerId());
             }
@@ -79,11 +79,11 @@ class BankResults {
         long cash = accounts.platform("BANK_CASH", p.currency());
         long payable = accounts.merchantPayable(p.merchantId(), p.currency());
         if (line.outcome() == BankCsv.Outcome.SETTLED) {
-            post("PAYOUT_SETTLED", p.id(), inTransit, cash, p.amount(), p.currency());
+            post(line, "PAYOUT_SETTLED", inTransit, cash);
         } else if (!late) {
-            post("PAYOUT_RETURNED", p.id(), inTransit, payable, p.amount(), p.currency());
+            post(line, "PAYOUT_RETURNED", inTransit, payable);
         } else {
-            post("PAYOUT_RETURNED_AFTER_SETTLEMENT", p.id(), cash, payable, p.amount(), p.currency());
+            post(line, "PAYOUT_RETURNED_AFTER_SETTLEMENT", cash, payable);
         }
 
         Payout saved = transfers.updatePayout(p.id(), next(line), line.returnCode());
@@ -91,9 +91,11 @@ class BankResults {
                 Map.of("payout", PayoutResponse.of(saved)));
     }
 
-    private void post(String entryType, Object reference, long debit, long credit, long amount, String currency) {
-        ledger.post(new JournalEntry(entryType, reference.toString(), List.of(
-                Posting.debit(debit, amount, currency), Posting.credit(credit, amount, currency))));
+    /** The entry is dated by the bank's line, not by when the file was loaded. */
+    private void post(BankCsv.ResultLine line, String entryType, long debit, long credit) {
+        ledger.post(new JournalEntry(entryType, line.reference().toString(), List.of(
+                Posting.debit(debit, line.amount(), line.currency()),
+                Posting.credit(credit, line.amount(), line.currency())), line.date()));
     }
 
     /** Returns true for a return that comes after settlement. */

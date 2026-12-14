@@ -1,5 +1,6 @@
 package io.github.i1ich.mateledger.ledger;
 
+import java.sql.Types;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.LongStream;
@@ -38,12 +39,13 @@ public class Ledger {
         long entryId;
         try {
             entryId = jdbc.sql("""
-                    INSERT INTO core.journal_entry (entry_type, reference)
-                    VALUES (:entryType, :reference)
+                    INSERT INTO core.journal_entry (entry_type, reference, business_date)
+                    VALUES (:entryType, :reference, :businessDate)
                     RETURNING id
                     """)
                     .param("entryType", entry.entryType())
                     .param("reference", entry.reference())
+                    .param("businessDate", entry.businessDate(), Types.DATE)
                     .query(Long.class)
                     .single();
         } catch (DuplicateKeyException e) {

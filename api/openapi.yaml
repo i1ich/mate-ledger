@@ -41,7 +41,7 @@ tags:
   - name: ach
     description: Wallet top-ups and merchant withdrawals over the simulated ACH rail.
   - name: internal
-    description: Platform operations on bank files. Take the internal key, not a merchant key.
+    description: Platform operations on bank files and reconciliation. Take the internal key, not a merchant key.
 
 security:
   - merchantApiKey: []
@@ -540,6 +540,111 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /internal/recon/runs:
+    post:
+      tags: [internal]
+      operationId: runReconciliation
+      summary: Match the statement lines of a business date to BANK_CASH postings
+      description: |
+        Lines and postings are matched by reference and signed amount. Differences are stored as
+        breaks. Running again adds nothing twice, and marks an open break that no longer
+        reproduces as CLEARED.
+      security:
+        - internalApiKey: []
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: What the run found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /internal/recon/breaks:
+    get:
+      tags: [internal]
+      operationId: listReconBreaks
+      summary: List breaks
+      security:
+        - internalApiKey: []
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [OPEN, RESOLVED, CLEARED]
+      responses:
+        '200':
+          description: Breaks, oldest business date first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReconBreak'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /internal/recon/breaks/{break_id}/resolve:
+    post:
+      tags: [internal]
+      operationId: resolveReconBreak
+      summary: Close an open break, saying why
+      security:
+        - internalApiKey: []
+      parameters:
+        - name: break_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        '200':
+          description: The resolved break.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconBreak'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
 components:
   securitySchemes:
     merchantApiKey:
@@ -578,6 +683,56 @@ components:
             type: string
 
   schemas:
+    ReconRun:
+      type: object
+      required: [business_date, matched, open_breaks]
+      properties:
+        business_date:
+          type: string
+          format: date
+        matched:
+          type: integer
+        open_breaks:
+          type: integer
+
+    ReconBreak:
+      type: object
+      required: [id, business_date, type, reference, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        business_date:
+          type: string
+          format: date
+        type:
+          type: string
+          enum: [MISSING_IN_BANK, MISSING_IN_LEDGER, AMOUNT_MISMATCH, DUPLICATE]
+        reference:
+          type: string
+        statement_line_id:
+          type: [string, 'null']
+        statement_amount:
+          type: [integer, 'null']
+          format: int64
+        ledger_entry_type:
+          type: [string, 'null']
+        ledger_amount:
+          type: [integer, 'null']
+          format: int64
+          description: Signed as the bank account sees it, money in is positive.
+        status:
+          type: string
+          enum: [OPEN, RESOLVED, CLEARED]
+        resolution_reason:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, 'null']
+          format: date-time
+
     Currency:
       type: string
       description: ISO 4217 code. The MVP accepts USD only.

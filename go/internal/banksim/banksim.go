@@ -141,7 +141,8 @@ func write(rows [][]string) ([]byte, error) {
 }
 
 const usage = "usage: bank-sim settle --batch in.csv --date 2026-01-05 --out results.csv " +
-	"--statement statement.csv [--return-date 2026-01-07]"
+	"--statement statement.csv [--return-date 2026-01-07] " +
+	"[--inject missing-in-bank|missing-in-ledger|amount-mismatch|duplicate]"
 
 // Run executes the command line, without the program name.
 func Run(args []string) error {
@@ -154,6 +155,7 @@ func Run(args []string) error {
 	returnDay := flags.String("return-date", "", "date of the late returns (default: two days after --date)")
 	out := flags.String("out", "", "results file to write")
 	statement := flags.String("statement", "", "bank statement to write")
+	inject := flags.String("inject", "", "break the statement in one way, to try out reconciliation")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -179,6 +181,11 @@ func Run(args []string) error {
 	results, bankStatement, err := Settle(in, date, returnDate)
 	if err != nil {
 		return err
+	}
+	if *inject != "" {
+		if bankStatement, err = Inject(bankStatement, *inject, date); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(*out, results, 0o644); err != nil {
 		return err

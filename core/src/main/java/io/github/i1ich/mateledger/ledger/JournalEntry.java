@@ -1,5 +1,6 @@
 package io.github.i1ich.mateledger.ledger;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,8 +14,15 @@ import java.util.Map;
  *
  * <p>The constructor checks the balance early to give a clear error. PostgreSQL checks it
  * again at commit and remains the source of truth.
+ *
+ * <p>{@code businessDate} is the bank's date of the event, for entries that come from a bank file;
+ * null otherwise. Reconciliation matches cash by it.
  */
-public record JournalEntry(String entryType, String reference, List<Posting> postings) {
+public record JournalEntry(String entryType, String reference, List<Posting> postings, LocalDate businessDate) {
+
+    public JournalEntry(String entryType, String reference, List<Posting> postings) {
+        this(entryType, reference, postings, null);
+    }
 
     public JournalEntry {
         if (entryType == null || entryType.isBlank()) {

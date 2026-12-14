@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
-class BankFileRepository {
+public class BankFileRepository {
 
     enum Kind { RESULTS, STATEMENT }
 
@@ -22,7 +22,7 @@ class BankFileRepository {
      * Loads run one at a time until the transaction ends. A file locks items and accounts line by
      * line, so two files at once could each hold what the other needs next.
      */
-    void lockLoading() {
+    public void lockLoading() {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('core.bank_file'))").query((rs, row) -> 0).single();
     }
 
