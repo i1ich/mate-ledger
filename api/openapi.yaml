@@ -36,6 +36,8 @@ tags:
     description: Ledger accounts and their balances.
   - name: payments
     description: Payment lifecycle, each step backed by ledger postings.
+  - name: webhooks
+    description: Where a merchant receives its events, and the secret that signs them.
 
 security:
   - merchantApiKey: []
@@ -302,6 +304,82 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
 
+  /v1/webhook-endpoints:
+    post:
+      tags: [webhooks]
+      operationId: createWebhookEndpoint
+      summary: Register a URL and get its signing secret
+      description: |
+        The endpoint receives the events created from now on, each as
+        `{"id", "type", "created_at", "data"}`. Delivery is at least once and unordered:
+        deduplicate by `id` (also sent as `Mate-Event-Id`).
+
+        Every request carries `Mate-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is
+        HMAC-SHA256 with the secret over `<t>.<raw body>`. Compare in constant time and reject a
+        `t` more than 5 minutes from your clock. During a rotation there are two `v1` values and
+        either may match.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  maxLength: 2000
+                  description: Absolute http or https URL without credentials or fragment.
+      responses:
+        '201':
+          description: Endpoint registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/webhook-endpoints/{endpoint_id}/rotate-secret:
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookSecret
+      summary: Issue a new signing secret
+      description: |
+        For 24 hours requests are signed with both the new and the previous secret. Rotating
+        again within that time drops the oldest one at once.
+      parameters:
+        - name: endpoint_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The new secret
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookEndpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
 components:
   securitySchemes:
     merchantApiKey:
@@ -495,6 +573,27 @@ components:
         updated_at:
           type: string
           format: date-time
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, secret, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        secret:
+          type: string
+          description: Signing secret. Returned only when issued.
+        created_at:
+          type: string
+          format: date-time
+        previous_secret_expires_at:
+          type: string
+          format: date-time
+          description: Present after a rotation.
 
     Problem:
       type: object

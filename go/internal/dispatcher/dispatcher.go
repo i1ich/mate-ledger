@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/i1ich/mate-ledger/go/internal/signature"
 )
 
 const (
@@ -181,6 +183,8 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "mate-ledger-webhooks")
 	req.Header.Set("Mate-Event-Id", j.EventID.String())
+	// Signed now, not at claim time, so every retry carries a fresh timestamp.
+	req.Header.Set(signature.HeaderName, signature.Header(time.Now(), body, j.Secrets...))
 
 	resp, err := d.client.Do(req)
 	if err != nil {

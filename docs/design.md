@@ -232,10 +232,23 @@ written by a second short statement.
 - **Crash and shutdown.** A killed dispatcher's rows are picked up when their lease ends. On
   `SIGTERM` it claims nothing more and finishes the sends in progress.
 - **Failures.** Anything but a 2xx goes back to `PENDING` after a fixed 5 s. Backoff, the attempt
-  limit and `DEAD` come in step 13; signatures in step 12; redirect and private-address blocking in
-  step 14. Until step 14 the dispatcher must not be pointed at untrusted URLs.
+  limit and `DEAD` come in step 13; redirect and private-address blocking in step 14. Until step 14 the dispatcher must not be pointed at untrusted URLs.
 
 **Body.** `{"id": "<event id>", "type": "payment.captured", "created_at": "...", "data": <outbox payload>}`.
+
+**Signatures.** `Mate-Signature: t=<unix>,v1=<hex>`, HMAC-SHA256 over `<t>.<raw body>`, keyed with
+the secret string exactly as issued (`whsec_` included). The request is signed when it is sent, so
+every retry has a fresh timestamp and a receiver can refuse anything older than 5 minutes.
+
+**Secrets and rotation.** Secrets are stored in plain text, because signing needs the secret itself.
+`rotate-secret` moves the current one to `previous_secret` for 24 hours, and meanwhile requests carry
+two `v1` values, so the merchant can switch at any moment of that day. Only two secrets are kept:
+rotating twice within a day drops the oldest at once, which is what one wants after a leak.
+
+The two endpoint writes go through the idempotency filter like every `/v1` write, so their response,
+secret included, is stored in `core.idempotency_key` and a retry with the same key returns the same
+secret. That is the same database that already holds the secret, and the dispatcher role cannot read
+that table. It differs from merchant sign-up, where the API key is otherwise stored only as a hash.
 
 **Tests.** Go tests run PostgreSQL 17 with core's migration files applied as they are, and connect
 with the dispatcher's own role. The crash test kills a real dispatcher process mid-request.

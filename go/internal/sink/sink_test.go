@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/i1ich/mate-ledger/go/internal/signature"
 	"github.com/i1ich/mate-ledger/go/internal/sink"
 )
 
@@ -133,6 +134,51 @@ func TestInvalidModeIsRejected(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: status %d", body, resp.StatusCode)
+		}
+	}
+}
+
+func deliverSigned(t *testing.T, url, header, body string) int {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url+"/webhooks", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(signature.HeaderName, header)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestSinkWithASecretRejectsBadSignatures(t *testing.T) {
+	srv := start(t, sink.Mode{})
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/admin/secrets",
+		strings.NewReader(`{"secrets":["whsec_other","whsec_sink"]}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("setting secrets: %d", resp.StatusCode)
+	}
+	const body = `{"id":"e1"}`
+	signed := func(at time.Time) string { return signature.Header(at, []byte(body), "whsec_sink") }
+
+	for name, c := range map[string]struct {
+		header, body string
+		want         int
+	}{
+		"genuine":  {signed(time.Now()), body, http.StatusOK},
+		"tampered": {signed(time.Now()), `{"id":"e2"}`, http.StatusUnauthorized},
+		"old":      {signed(time.Now().Add(-10 * time.Minute)), body, http.StatusUnauthorized},
+		"unsigned": {"", body, http.StatusUnauthorized},
+	} {
+		if got := deliverSigned(t, srv.URL, c.header, c.body); got != c.want {
+			t.Errorf("%s: status %d, want %d", name, got, c.want)
 		}
 	}
 }

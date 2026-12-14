@@ -9,8 +9,11 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/i1ich/mate-ledger/go/internal/signature"
 )
 
 const (
@@ -53,13 +56,15 @@ type Received struct {
 	Status int `json:"status"`
 }
 
-// Sink handles POST /webhooks and the /admin endpoints.
+// Sink handles POST /webhooks and the /admin endpoints. Once it has secrets it answers 401 to
+// anything not signed with one of them.
 type Sink struct {
 	log *slog.Logger
 	mux *http.ServeMux
 
 	mu       sync.Mutex
 	mode     Mode
+	secrets  []string
 	received []Received
 }
 
@@ -68,6 +73,7 @@ func New(mode Mode, log *slog.Logger) *Sink {
 	s := &Sink{log: log, mode: mode, mux: http.NewServeMux()}
 	s.mux.HandleFunc("POST /webhooks", s.webhook)
 	s.mux.HandleFunc("PUT /admin/mode", s.setMode)
+	s.mux.HandleFunc("PUT /admin/secrets", s.setSecrets)
 	s.mux.HandleFunc("GET /admin/received", s.list)
 	return s
 }
@@ -84,7 +90,7 @@ func (s *Sink) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	mode := s.mode
+	mode, secrets := s.mode, s.secrets
 	s.mu.Unlock()
 
 	if mode.Slow > 0 {
@@ -104,6 +110,8 @@ func (s *Sink) webhook(w http.ResponseWriter, r *http.Request) {
 		if status == 0 {
 			status = http.StatusInternalServerError
 		}
+	case !signed(r.Header.Get(signature.HeaderName), body, secrets):
+		status = http.StatusUnauthorized
 	}
 	s.record(Received{At: time.Now().UTC(), Header: r.Header.Clone(), Body: string(body), Status: status})
 	s.log.Info("webhook received", "status", status, "body", string(body))
@@ -112,6 +120,34 @@ func (s *Sink) webhook(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler) // close the connection, as a dead server would
 	}
 	w.WriteHeader(status)
+}
+
+// signed accepts everything while the sink has no secret.
+func signed(header string, body []byte, secrets []string) bool {
+	return len(secrets) == 0 || slices.ContainsFunc(secrets, func(secret string) bool {
+		return signature.Verify(header, body, secret, time.Now()) == nil
+	})
+}
+
+// SetSecrets makes the sink verify signatures against any of the secrets; none turns it off.
+func (s *Sink) SetSecrets(secrets ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.secrets = secrets
+}
+
+func (s *Sink) setSecrets(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Secrets []string `json:"secrets"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.SetSecrets(in.Secrets...)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Sink) record(r Received) {

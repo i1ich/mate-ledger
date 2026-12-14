@@ -65,6 +65,26 @@ func post(t *testing.T, path, apiKey string, body any) map[string]any {
 	return out
 }
 
+func trust(t *testing.T, secret string) {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"secrets": []string{secret}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPut, sink+"/admin/secrets", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("setting the sink's secret: %d", resp.StatusCode)
+	}
+}
+
 func TestCapturedPaymentReachesTheSink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -76,12 +96,9 @@ func TestCapturedPaymentReachesTheSink(t *testing.T) {
 
 	merchant := post(t, "/v1/merchants", "", map[string]any{"name": "e2e"})
 	key := merchant["api_key"].(string)
-	// The API to register endpoints arrives in step 12.
-	if _, err := db.Exec(ctx,
-		"INSERT INTO core.webhook_endpoint (merchant_id, url, secret) VALUES ($1, $2, 'whsec_e2e')",
-		merchant["id"], endpoint); err != nil {
-		t.Fatal(err)
-	}
+	registered := post(t, "/v1/webhook-endpoints", key, map[string]any{"url": endpoint})
+	// From here on the sink answers 401 to anything not signed with this secret.
+	trust(t, registered["secret"].(string))
 	customer := post(t, "/v1/customers", key, map[string]any{"name": "e2e"})
 
 	// Deposits arrive in step 15; until then the wallet is funded in the ledger directly.

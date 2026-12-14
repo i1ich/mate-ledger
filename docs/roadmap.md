@@ -315,9 +315,9 @@ Commit: `feat(dispatcher): claim deliveries with SKIP LOCKED and a lease`
 - Sink verifies with constant-time compare and a 5-minute timestamp tolerance.
 
 Tests first:
-- [ ] Known-answer test (fixed secret, timestamp, body -> fixed hex).
-- [ ] During rotation both secrets verify; after 24 h only the new one is sent.
-- [ ] Tampered body or old timestamp fails verification.
+- [x] Known-answer test (fixed secret, timestamp, body -> fixed hex).
+- [x] During rotation both secrets verify; after 24 h only the new one is sent.
+- [x] Tampered body or old timestamp fails verification.
 
 Commit: `feat(dispatcher): HMAC signatures with secret rotation`
 

@@ -57,6 +57,8 @@ type Job struct {
 	EventType string
 	CreatedAt time.Time
 	Payload   json.RawMessage
+	// Secrets sign the request: the current one and, for a day after a rotation, the previous one.
+	Secrets []string
 }
 
 // Claim takes up to limit due deliveries for the length of the lease and commits, so that no
@@ -76,14 +78,22 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 		SET status = 'IN_FLIGHT', lease_until = now() + make_interval(secs => $2), attempts = d.attempts + 1
 		FROM due, core.outbox_event e, core.webhook_endpoint w
 		WHERE d.id = due.id AND e.id = d.event_id AND w.id = d.endpoint_id
-		RETURNING d.id, d.attempts, w.url, e.id, e.event_type, e.created_at, e.payload`,
+		RETURNING d.id, d.attempts, w.url, e.id, e.event_type, e.created_at, e.payload,
+			w.secret, CASE WHEN w.previous_secret_expires_at > now() THEN w.previous_secret END`,
 		limit, lease.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("claim: %w", err)
 	}
 	jobs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Job, error) {
 		var j Job
-		err := row.Scan(&j.ID, &j.Attempt, &j.URL, &j.EventID, &j.EventType, &j.CreatedAt, &j.Payload)
+		var secret string
+		var previous *string
+		err := row.Scan(&j.ID, &j.Attempt, &j.URL, &j.EventID, &j.EventType, &j.CreatedAt, &j.Payload,
+			&secret, &previous)
+		j.Secrets = []string{secret}
+		if previous != nil {
+			j.Secrets = append(j.Secrets, *previous)
+		}
 		return j, err
 	})
 	if err != nil {
