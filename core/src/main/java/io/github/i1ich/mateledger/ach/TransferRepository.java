@@ -3,6 +3,7 @@ package io.github.i1ich.mateledger.ach;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -35,6 +36,41 @@ class TransferRepository {
                 RETURNING *
                 """)
                 .params(UUID.randomUUID(), merchantId, amount, currency, accountNumber, status.name(), rejectCode)
+                .query(TransferRepository::payout)
+                .single();
+    }
+
+    /** Locks the item. Only one that was sent to the bank can get an answer from it. */
+    Optional<Deposit> findBatchedDepositForUpdate(UUID id) {
+        return jdbc.sql("SELECT * FROM core.deposit WHERE id = ? AND batch_id IS NOT NULL FOR UPDATE")
+                .param(id)
+                .query(TransferRepository::deposit)
+                .optional();
+    }
+
+    Optional<Payout> findBatchedPayoutForUpdate(UUID id) {
+        return jdbc.sql("SELECT * FROM core.payout WHERE id = ? AND batch_id IS NOT NULL FOR UPDATE")
+                .param(id)
+                .query(TransferRepository::payout)
+                .optional();
+    }
+
+    Deposit updateDeposit(UUID id, TransferStatus status, String returnCode) {
+        return jdbc.sql("""
+                UPDATE core.deposit SET status = ?, return_code = ?, updated_at = now() WHERE id = ?
+                RETURNING *
+                """)
+                .params(status.name(), returnCode, id)
+                .query(TransferRepository::deposit)
+                .single();
+    }
+
+    Payout updatePayout(UUID id, TransferStatus status, String returnCode) {
+        return jdbc.sql("""
+                UPDATE core.payout SET status = ?, return_code = ?, updated_at = now() WHERE id = ?
+                RETURNING *
+                """)
+                .params(status.name(), returnCode, id)
                 .query(TransferRepository::payout)
                 .single();
     }

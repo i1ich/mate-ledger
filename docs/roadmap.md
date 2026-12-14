@@ -399,11 +399,11 @@ Commit: `feat(bank-sim): settle batches and produce results and statements`
   Late deposit return can make a customer negative: post it, set customer `RESTRICTED`.
 
 Tests first:
-- [ ] Normal deposit -> customer available 100, `BANK_CASH` 100.
-- [ ] Early return -> customer 0, no cash.
-- [ ] Late return after spending -> customer negative, status `RESTRICTED`, zero-sum holds.
-- [ ] Payout settled / returned early / returned late.
-- [ ] Same file loaded twice -> no change; same line in a different file -> ignored.
+- [x] Normal deposit -> customer available 100, `BANK_CASH` 100.
+- [x] Early return -> customer 0, no cash.
+- [x] Late return after spending -> customer negative, status `RESTRICTED`, zero-sum holds.
+- [x] Payout settled / returned early / returned late.
+- [x] Same file loaded twice -> no change; same line in a different file -> ignored.
 
 Acceptance (Evening 6 "Done when"): the three deposit cases end with correct balances; double load
 changes nothing.

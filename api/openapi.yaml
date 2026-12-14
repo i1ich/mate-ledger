@@ -494,6 +494,52 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /internal/ach/results:
+    post:
+      tags: [internal]
+      operationId: loadAchResults
+      summary: Apply the bank's settlements and returns
+      description: |
+        Columns: `line_id,reference,type,outcome,return_code,date,amount,currency`. One file is one
+        transaction: a line that cannot be applied refuses the whole file. A file loaded before is
+        skipped; a `line_id` loaded before is ignored. A late return that leaves a wallet below zero
+        marks the customer RESTRICTED.
+      security:
+        - internalApiKey: []
+      requestBody:
+        $ref: '#/components/requestBodies/BankFile'
+      responses:
+        '200':
+          $ref: '#/components/responses/FileLoaded'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /internal/statements:
+    post:
+      tags: [internal]
+      operationId: loadBankStatement
+      summary: Store the lines of a bank statement
+      description: |
+        Columns: `line_id,date,reference,amount,description`, amount signed as the platform's bank
+        account sees it. No money moves. Loading is idempotent, as for results.
+      security:
+        - internalApiKey: []
+      requestBody:
+        $ref: '#/components/requestBodies/BankFile'
+      responses:
+        '200':
+          $ref: '#/components/responses/FileLoaded'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
 components:
   securitySchemes:
     merchantApiKey:
@@ -522,6 +568,14 @@ components:
       schema:
         type: string
         format: uuid
+
+  requestBodies:
+    BankFile:
+      required: true
+      content:
+        text/csv:
+          schema:
+            type: string
 
   schemas:
     Currency:
@@ -837,6 +891,22 @@ components:
           examples: [invalid_state_transition]
 
   responses:
+    FileLoaded:
+      description: What the file changed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [duplicate_file, applied, ignored]
+            properties:
+              duplicate_file:
+                type: boolean
+                description: These exact bytes were loaded before; nothing was done.
+              applied:
+                type: integer
+              ignored:
+                type: integer
+                description: Lines already loaded from an earlier file.
     BatchFile:
       description: The batch as CSV.
       headers:
@@ -879,7 +949,7 @@ components:
     UnprocessableEntity:
       description: |
         Well-formed but not allowed. Codes: `unsupported_currency`, `amount_exceeds_authorized`,
-        `amount_exceeds_refundable`, `idempotency_key_reused`.
+        `amount_exceeds_refundable`, `idempotency_key_reused`, `unknown_reference`, `result_mismatch`.
       content:
         application/problem+json:
           schema:

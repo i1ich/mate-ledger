@@ -325,6 +325,30 @@ A result or statement `line_id` is the batch `line_id` plus `-S` (settled) or `-
 is unique and the same input always gives the same files. Late returns are in the same two files,
 after all the settlements.
 
+**Loading bank files** (`V7__bank_files.sql`). `POST /internal/ach/results` and
+`/internal/statements` take the CSV body.
+
+- One file is one transaction. A line that cannot be applied (unknown or never batched item, wrong
+  amount, impossible transition, bad format) refuses the whole file and nothing of it is remembered.
+- Idempotent twice over: the SHA-256 of the file is unique, and `(file_kind, line_id)` is unique, so
+  a line repeated in another file is ignored. A line is judged by its id only, not its content.
+- Lines are applied in file order. A return is "before" or "after" settlement by the item's current
+  status, so results files must be loaded in the order the bank produced them.
+
+| Result | Deposit entry types | Payout entry type |
+|---|---|---|
+| settled | `DEPOSIT_SETTLED_CASH`, `DEPOSIT_FUNDS_RELEASED` | `PAYOUT_SETTLED` |
+| returned before settlement | `DEPOSIT_RETURNED` | `PAYOUT_RETURNED` |
+| returned after settlement | `DEPOSIT_RETURNED_AFTER_SETTLEMENT` | `PAYOUT_RETURNED_AFTER_SETTLEMENT` |
+
+- A late deposit return is the one debit allowed to overdraw a wallet. It locks
+  `CUSTOMER_AVAILABLE` first, so a parallel authorization cannot spend the same money, and marks the
+  customer `RESTRICTED` if the balance ends below zero. Nothing lifts the restriction yet.
+- Loads are serialized with a PostgreSQL advisory lock, so two files cannot deadlock each other. A
+  load and a payment on the same accounts can still deadlock in a rare interleaving; PostgreSQL
+  aborts one of them, nothing of it commits, and it is safe to send again.
+- Events: `deposit.settled`, `deposit.returned`, `payout.settled`, `payout.returned`.
+
 ## Reconciliation
 
 TBD in step 18.

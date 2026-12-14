@@ -26,6 +26,11 @@ public class CustomerDirectory {
                 .map(Status::valueOf);
     }
 
+    /** For a wallet that a late ACH return pushed below zero: authorizations are declined. */
+    public void restrict(UUID customerId) {
+        jdbc.sql("UPDATE core.customer SET status = 'RESTRICTED' WHERE id = ?").param(customerId).update();
+    }
+
     OffsetDateTime insert(UUID id, UUID merchantId, String name) {
         return jdbc.sql("INSERT INTO core.customer (id, merchant_id, name) VALUES (?, ?, ?) RETURNING created_at")
                 .params(id, merchantId, name)
