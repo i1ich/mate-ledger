@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,8 +34,11 @@ type Config struct {
 	SendTimeout time.Duration
 	// PollInterval is how often the outbox is copied and an idle dispatcher looks for work.
 	PollInterval time.Duration
-	// RetryDelay is how long a failed delivery waits for its next attempt.
-	RetryDelay time.Duration
+	// RetryBase and RetryCap shape the backoff between attempts (see Backoff).
+	RetryBase time.Duration
+	RetryCap  time.Duration
+	// MaxAttempts is how often a delivery is tried before it is DEAD.
+	MaxAttempts int
 	// Window is how far back the fan-out looks for uncopied events.
 	Window time.Duration
 }
@@ -43,12 +47,33 @@ func (c Config) validate() error {
 	switch {
 	case c.Workers < 1:
 		return errors.New("workers must be at least 1")
-	case c.SendTimeout <= 0 || c.PollInterval <= 0 || c.RetryDelay < 0 || c.Window <= 0:
+	case c.SendTimeout <= 0 || c.PollInterval <= 0 || c.Window <= 0:
 		return errors.New("send timeout, poll interval and window must be positive")
+	case c.RetryBase <= 0 || c.RetryCap < c.RetryBase:
+		return errors.New("retry base must be positive and not above the retry cap")
+	case c.MaxAttempts < 1:
+		return errors.New("max attempts must be at least 1")
 	case c.SendTimeout >= c.Lease:
 		return fmt.Errorf("send timeout %s must be shorter than the lease %s", c.SendTimeout, c.Lease)
 	}
 	return nil
+}
+
+// Backoff is how long to wait after the given failed attempt, with full jitter: a random time
+// between 0 and min(limit, base * 2^attempt). The randomness spreads out the retries of everything
+// that failed during one outage, so that they do not all return at once. int64n must return a
+// number in [0, n), as rand.Int64N does.
+func Backoff(attempt int, base, limit time.Duration, int64n func(n int64) int64) time.Duration {
+	ceiling := base
+	// Doubling step by step cannot overflow, however large the attempt number is.
+	for i := 0; i < attempt && ceiling < limit; i++ {
+		if ceiling > limit/2 {
+			ceiling = limit
+		} else {
+			ceiling *= 2
+		}
+	}
+	return time.Duration(int64n(int64(ceiling) + 1))
 }
 
 // Dispatcher delivers events at least once: a merchant can receive one twice (for example when
@@ -110,9 +135,15 @@ func (d *Dispatcher) deliver(ctx context.Context, wg *sync.WaitGroup) {
 			}
 		}
 
+		if n, err := d.store.Bury(ctx, d.cfg.MaxAttempts); err != nil && ctx.Err() == nil {
+			d.log.Error("cannot bury abandoned deliveries", "error", err)
+		} else if n > 0 {
+			d.log.Warn("dead: the last attempt was never recorded", "deliveries", n)
+		}
+
 		// Taken before the claim, so it is never later than the start of the lease.
 		claimed := time.Now()
-		jobs, err := d.store.Claim(ctx, free, d.cfg.Lease)
+		jobs, err := d.store.Claim(ctx, free, d.cfg.Lease, d.cfg.MaxAttempts)
 		if err != nil && ctx.Err() == nil {
 			d.log.Error("cannot claim deliveries", "error", err)
 		}
@@ -144,16 +175,17 @@ func (d *Dispatcher) attempt(ctx context.Context, j Job, deadline time.Time) {
 
 	var owned bool
 	var err error
-	if sendErr == nil {
+	switch {
+	case sendErr == nil:
 		owned, err = d.store.MarkDelivered(ctx, j)
 		log.Info("delivered")
-	} else {
-		reason := sendErr.Error()
-		if len(reason) > maxError {
-			reason = reason[:maxError]
-		}
-		owned, err = d.store.MarkFailed(ctx, j, strings.ToValidUTF8(reason, ""), d.cfg.RetryDelay)
-		log.Warn("attempt failed", "error", sendErr)
+	case j.Attempt >= d.cfg.MaxAttempts:
+		owned, err = d.store.MarkDead(ctx, j, reason(sendErr))
+		log.Error("dead: no attempts left", "error", sendErr)
+	default:
+		retryIn := Backoff(j.Attempt, d.cfg.RetryBase, d.cfg.RetryCap, rand.Int64N)
+		owned, err = d.store.MarkFailed(ctx, j, reason(sendErr), retryIn)
+		log.Warn("attempt failed", "error", sendErr, "retry_in", retryIn.String())
 	}
 	switch {
 	case err != nil:
@@ -162,6 +194,15 @@ func (d *Dispatcher) attempt(ctx context.Context, j Job, deadline time.Time) {
 	case !owned:
 		log.Warn("lease was lost, result ignored")
 	}
+}
+
+// reason is the error as stored in last_error: bounded and valid text.
+func reason(err error) string {
+	s := err.Error()
+	if len(s) > maxError {
+		s = s[:maxError]
+	}
+	return strings.ToValidUTF8(s, "")
 }
 
 type envelope struct {

@@ -150,6 +150,20 @@ func (s *Sink) setSecrets(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// SetMode changes how the sink misbehaves.
+func (s *Sink) SetMode(mode Mode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mode = mode
+}
+
+// Received returns the requests seen so far, oldest first.
+func (s *Sink) Received() []Received {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Received{}, s.received...)
+}
+
 func (s *Sink) record(r Received) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,16 +196,12 @@ func (s *Sink) setMode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	s.mode = mode
-	s.mu.Unlock()
+	s.SetMode(mode)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Sink) list(w http.ResponseWriter, _ *http.Request) {
-	s.mu.Lock()
-	out := append([]Received{}, s.received...)
-	s.mu.Unlock()
+	out := s.Received()
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		s.log.Warn("cannot write the received list", "error", err)

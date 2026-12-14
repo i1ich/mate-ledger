@@ -63,14 +63,15 @@ type Job struct {
 
 // Claim takes up to limit due deliveries for the length of the lease and commits, so that no
 // transaction is open while they are sent. Due means pending and its time has come, or claimed
-// by someone whose lease ran out. SKIP LOCKED makes parallel claimers take different rows.
-func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Job, error) {
+// by someone whose lease ran out with attempts to spare. SKIP LOCKED makes parallel claimers take
+// different rows.
+func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration, maxAttempts int) ([]Job, error) {
 	// One statement, so it is its own transaction. The CTE runs once, which keeps LIMIT exact.
 	rows, err := s.pool.Query(ctx, `
 		WITH due AS (
 			SELECT id FROM webhooks.delivery
 			WHERE (status = 'PENDING' AND next_attempt_at <= now())
-			   OR (status = 'IN_FLIGHT' AND lease_until < now())
+			   OR (status = 'IN_FLIGHT' AND lease_until < now() AND attempts < $3)
 			ORDER BY next_attempt_at
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED)
@@ -80,7 +81,7 @@ func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Jo
 		WHERE d.id = due.id AND e.id = d.event_id AND w.id = d.endpoint_id
 		RETURNING d.id, d.attempts, w.url, e.id, e.event_type, e.created_at, e.payload,
 			w.secret, CASE WHEN w.previous_secret_expires_at > now() THEN w.previous_secret END`,
-		limit, lease.Seconds())
+		limit, lease.Seconds(), maxAttempts)
 	if err != nil {
 		return nil, fmt.Errorf("claim: %w", err)
 	}
@@ -126,6 +127,45 @@ func (s *Store) MarkFailed(ctx context.Context, j Job, reason string, retryIn ti
 		j.ID, j.Attempt, reason, retryIn.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("mark failed: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// MarkDead gives up on the delivery; only Replay brings it back. It returns false, changing
+// nothing, if the claim is no longer the latest one.
+func (s *Store) MarkDead(ctx context.Context, j Job, reason string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhooks.delivery
+		SET status = 'DEAD', lease_until = NULL, last_error = $3
+		WHERE id = $1 AND status = 'IN_FLIGHT' AND attempts = $2`, j.ID, j.Attempt, reason)
+	if err != nil {
+		return false, fmt.Errorf("mark dead: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// Bury gives up on deliveries whose last attempt was claimed and never recorded, typically because
+// the dispatcher died. Claim leaves them alone, so without this they would stay IN_FLIGHT.
+func (s *Store) Bury(ctx context.Context, maxAttempts int) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhooks.delivery
+		SET status = 'DEAD', lease_until = NULL, last_error = 'lease expired on the last attempt'
+		WHERE status = 'IN_FLIGHT' AND lease_until < now() AND attempts >= $1`, maxAttempts)
+	if err != nil {
+		return 0, fmt.Errorf("bury: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Replay makes a DEAD delivery due again with all its attempts. It returns false if there is no
+// dead delivery with that id.
+func (s *Store) Replay(ctx context.Context, id uuid.UUID) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhooks.delivery
+		SET status = 'PENDING', attempts = 0, next_attempt_at = now(), last_error = NULL
+		WHERE id = $1 AND status = 'DEAD'`, id)
+	if err != nil {
+		return false, fmt.Errorf("replay: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }

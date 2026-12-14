@@ -27,7 +27,9 @@ func fastConfig() dispatcher.Config {
 		Lease:        5 * time.Second,
 		SendTimeout:  2 * time.Second,
 		PollInterval: 20 * time.Millisecond,
-		RetryDelay:   50 * time.Millisecond,
+		RetryBase:    25 * time.Millisecond,
+		RetryCap:     50 * time.Millisecond,
+		MaxAttempts:  8,
 		Window:       window,
 	}
 }
@@ -189,7 +191,7 @@ func TestParallelClaimsTakeDifferentRows(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			jobs, err := store.Claim(context.Background(), 10, time.Minute)
+			jobs, err := store.Claim(context.Background(), 10, time.Minute, 8)
 			if err != nil {
 				t.Error(err)
 			}
@@ -218,7 +220,7 @@ func TestExpiredLeaseIsClaimedAgainAndTheOldOwnerIsIgnored(t *testing.T) {
 	fanOut(t, store)
 	claim := func(lease time.Duration) []dispatcher.Job {
 		t.Helper()
-		jobs, err := store.Claim(ctx, 10, lease)
+		jobs, err := store.Claim(ctx, 10, lease, 8)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -279,7 +281,8 @@ func TestSendThatExceedsItsTimeoutGoesBackToPending(t *testing.T) {
 	db.Endpoint(t, merchant, sink.URL)
 	db.Event(t, merchant)
 	cfg := fastConfig()
-	cfg.SendTimeout, cfg.RetryDelay = 100*time.Millisecond, time.Hour
+	cfg.SendTimeout = 100 * time.Millisecond
+	cfg.RetryBase, cfg.RetryCap = time.Hour, time.Hour
 
 	start(t, store, &http.Client{}, cfg)
 
@@ -310,12 +313,19 @@ func TestStoppingLetsTheSendInProgressFinish(t *testing.T) {
 	}
 }
 
-// The real thing: the process is killed while the merchant is handling its requests.
-func TestKilledDispatcherLosesNoEvents(t *testing.T) {
+// build compiles the dispatcher command for the tests that need it as a process.
+func build(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "webhook-dispatcher")
 	if out, err := exec.Command("go", "build", "-o", binary, "../../cmd/webhook-dispatcher").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
+	return binary
+}
+
+// The real thing: the process is killed while the merchant is handling its requests.
+func TestKilledDispatcherLosesNoEvents(t *testing.T) {
+	binary := build(t)
 	db, _ := newStore(t)
 	var hang atomic.Bool
 	hang.Store(true)

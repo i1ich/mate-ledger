@@ -330,9 +330,9 @@ Commit: `feat(dispatcher): HMAC signatures with secret rotation`
   `DEAD` delivery to `PENDING` with attempts = 0.
 
 Tests first:
-- [ ] Backoff values stay within bounds (property test with fixed seed).
-- [ ] Sink down then up -> delivered.
-- [ ] Sink down for all attempts -> `DEAD`; replay -> delivered.
+- [x] Backoff values stay within bounds (property test with fixed seed).
+- [x] Sink down then up -> delivered.
+- [x] Sink down for all attempts -> `DEAD`; replay -> delivered.
 
 Commit: `feat(dispatcher): exponential backoff with full jitter, dead letters and replay`
 

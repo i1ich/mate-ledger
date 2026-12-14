@@ -1,11 +1,14 @@
 // Command webhook-dispatcher copies core's outbox events into deliveries and sends them to the
 // merchants' endpoints. Several instances may run against one database.
+//
+// "webhook-dispatcher replay <delivery id>" makes a DEAD delivery due again and exits.
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/i1ich/mate-ledger/go/internal/dispatcher"
@@ -24,26 +28,65 @@ func main() {
 	flag.DurationVar(&cfg.Lease, "lease", 30*time.Second, "how long a claimed delivery is reserved")
 	flag.DurationVar(&cfg.SendTimeout, "send-timeout", 10*time.Second, "limit of one attempt; shorter than the lease")
 	flag.DurationVar(&cfg.PollInterval, "poll", 500*time.Millisecond, "how often to look for new events and due deliveries")
-	flag.DurationVar(&cfg.RetryDelay, "retry-delay", 5*time.Second, "wait before a failed delivery is tried again")
+	flag.DurationVar(&cfg.RetryBase, "retry-base", time.Second, "backoff: wait at most base*2^attempt")
+	flag.DurationVar(&cfg.RetryCap, "retry-cap", time.Hour, "backoff: and never longer than this")
+	flag.IntVar(&cfg.MaxAttempts, "max-attempts", 8, "attempts before a delivery is DEAD")
 	flag.DurationVar(&cfg.Window, "window", 7*24*time.Hour, "how far back to look for uncopied events")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(cfg, log); err != nil {
+	var err error
+	switch {
+	case flag.NArg() == 0:
+		err = run(cfg, log)
+	case flag.Arg(0) == "replay" && flag.NArg() == 2:
+		err = replay(flag.Arg(1), log)
+	default:
+		err = errors.New("usage: webhook-dispatcher [flags] [replay <delivery id>]")
+	}
+	if err != nil {
 		log.Error("webhook-dispatcher stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg dispatcher.Config, log *slog.Logger) error {
+func connect(ctx context.Context) (*pgxpool.Pool, error) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
-		return errors.New("DATABASE_URL is not set")
+		return nil, errors.New("DATABASE_URL is not set")
 	}
+	return pgxpool.New(ctx, url)
+}
+
+func replay(delivery string, log *slog.Logger) error {
+	id, err := uuid.Parse(delivery)
+	if err != nil {
+		return fmt.Errorf("delivery id %q: %w", delivery, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	replayed, err := dispatcher.NewStore(pool).Replay(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !replayed {
+		return fmt.Errorf("no dead delivery %s", id)
+	}
+	log.Info("delivery will be sent again", "delivery", id)
+	return nil
+}
+
+func run(cfg dispatcher.Config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := connect(ctx)
 	if err != nil {
 		return err
 	}

@@ -231,10 +231,27 @@ written by a second short statement.
   deduplicate by it. No ordering is promised.
 - **Crash and shutdown.** A killed dispatcher's rows are picked up when their lease ends. On
   `SIGTERM` it claims nothing more and finishes the sends in progress.
-- **Failures.** Anything but a 2xx goes back to `PENDING` after a fixed 5 s. Backoff, the attempt
-  limit and `DEAD` come in step 13; redirect and private-address blocking in step 14. Until step 14 the dispatcher must not be pointed at untrusted URLs.
+- **Failures.** Anything but a 2xx is a failed attempt (next paragraph). Until step 14 the\n  dispatcher must not be pointed at untrusted URLs. Until step 14 the dispatcher must not be pointed at untrusted URLs.
 
 **Body.** `{"id": "<event id>", "type": "payment.captured", "created_at": "...", "data": <outbox payload>}`.
+
+**Retries.** After failed attempt *n* the delivery waits a random time in
+`[0, min(cap, base * 2^n)]` (full jitter; base 1 s, cap 1 h), and after 8 attempts it is `DEAD`.
+Jitter matters because everything that failed during one outage would otherwise come back at the
+same instant. With these defaults the waits are at most 2, 4, ... 128 s: an endpoint that is down
+for more than about four minutes (two on average) ends up with dead letters, and the 1 h cap is
+never reached. Raise `--max-attempts` or `--retry-base` to ride out longer outages.
+
+Every non-2xx answer and every timeout is retried, with no exception. In particular `410 Gone` does
+not disable the endpoint: the dispatcher may not write to `core`.
+
+A dispatcher that dies during the last attempt leaves a row that may not be claimed again; the
+others turn it `DEAD` once its lease is over.
+
+**Replay** is a command, not an HTTP endpoint: `webhook-dispatcher replay <delivery id>` (in Compose,
+`docker compose run --rm webhook-dispatcher replay <id>`) puts a `DEAD` delivery back to `PENDING`
+with 0 attempts. It needs only the dispatcher's database role, so the dispatcher stays without a
+listening port and without credentials of its own to guard.
 
 **Signatures.** `Mate-Signature: t=<unix>,v1=<hex>`, HMAC-SHA256 over `<t>.<raw body>`, keyed with
 the secret string exactly as issued (`whsec_` included). The request is signed when it is sent, so
