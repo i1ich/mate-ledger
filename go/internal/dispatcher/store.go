@@ -61,6 +61,27 @@ type Job struct {
 	Secrets []string
 }
 
+// CorrelationID is the id of the request that caused the event, as core put it into the payload;
+// empty if there is none.
+func (j Job) CorrelationID() string {
+	var payload struct {
+		ID string `json:"correlation_id"`
+	}
+	// A payload without the field, or of another shape, simply has no id.
+	_ = json.Unmarshal(j.Payload, &payload)
+	return payload.ID
+}
+
+// CountDead is how many deliveries have been given up on.
+func (s *Store) CountDead(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM webhooks.delivery WHERE status = 'DEAD'`).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count dead: %w", err)
+	}
+	return n, nil
+}
+
 // Claim takes up to limit due deliveries for the length of the lease and commits, so that no
 // transaction is open while they are sent. Due means pending and its time has come, or claimed
 // by someone whose lease ran out with attempts to spare. SKIP LOCKED makes parallel claimers take

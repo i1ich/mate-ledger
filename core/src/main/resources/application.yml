@@ -24,8 +24,15 @@ mate:
     # Platform fee on capture, in basis points (200 = 2%), rounded half-up to minor units.
     capture-bps: 200
 
+logging:
+  structured:
+    format:
+      # JSON lines; MDC entries such as correlation_id become fields.
+      console: logstash
+
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # Unauthenticated, like health: counts only, no ids or amounts.
+        include: health,info,prometheus

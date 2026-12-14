@@ -41,6 +41,12 @@ func start(t *testing.T, store *dispatcher.Store, client *http.Client, cfg dispa
 	if err != nil {
 		t.Fatal(err)
 	}
+	return run(t, d)
+}
+
+// run starts a dispatcher that the test has built itself; see start.
+func run(t *testing.T, d *dispatcher.Dispatcher) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

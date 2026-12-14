@@ -12,6 +12,7 @@ import io.github.i1ich.mateledger.ledger.CustomerAccounts;
 import io.github.i1ich.mateledger.ledger.JournalEntry;
 import io.github.i1ich.mateledger.ledger.Ledger;
 import io.github.i1ich.mateledger.ledger.Posting;
+import io.github.i1ich.mateledger.ops.Metrics;
 import io.github.i1ich.mateledger.outbox.Outbox;
 import io.github.i1ich.mateledger.parties.CustomerDirectory;
 import io.github.i1ich.mateledger.web.ApiException;
@@ -44,15 +45,17 @@ public class PaymentService {
     private final Ledger ledger;
     private final FeePolicy fees;
     private final Outbox outbox;
+    private final Metrics metrics;
 
     PaymentService(PaymentRepository payments, CustomerDirectory customers, Accounts accounts, Ledger ledger,
-                   FeePolicy fees, Outbox outbox) {
+                   FeePolicy fees, Outbox outbox, Metrics metrics) {
         this.payments = payments;
         this.customers = customers;
         this.accounts = accounts;
         this.ledger = ledger;
         this.fees = fees;
         this.outbox = outbox;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -174,6 +177,7 @@ public class PaymentService {
                 p.description(), next, null, p.capturedAmount(), p.feeAmount(), p.refundedAmount() + refund,
                 p.createdAt(), p.updatedAt());
         Payment saved = payments.update(updated, p.status());
+        metrics.paymentReached(saved.status().name());
         outbox.publish(saved.merchantId(), "payment", saved.id().toString(), "payment.refunded", Map.of(
                 "payment", PaymentResponse.of(saved),
                 "refund", Map.of("id", refundId, "amount", refund)));
@@ -196,6 +200,7 @@ public class PaymentService {
 
     /** Writes the event for a state change that was just saved; returns the payment for chaining. */
     private Payment emit(String eventType, Payment saved) {
+        metrics.paymentReached(saved.status().name());
         outbox.publish(saved.merchantId(), "payment", saved.id().toString(), eventType, Map.of("payment", PaymentResponse.of(saved)));
         return saved;
     }

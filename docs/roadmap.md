@@ -439,8 +439,9 @@ Commit: `feat(recon): reconcile bank statement against BANK_CASH postings`
 - `docs/runbook.md`: dead webhooks, open breaks, restricted customers, stuck leases.
 
 Acceptance:
-- [ ] `/actuator/prometheus` shows the metrics; a request's correlation id appears in core logs and
-      dispatcher logs.
+- [x] `/actuator/prometheus` shows the metrics; a request's correlation id appears in core logs and
+      dispatcher logs. (`webhook_deliveries_failed_total` is on the dispatcher's `/metrics`, see
+  `docs/design.md`.)
 
 Commit: `feat(ops): metrics, correlation ids and runbook`
 

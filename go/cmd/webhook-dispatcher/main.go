@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -33,13 +35,14 @@ func main() {
 	flag.DurationVar(&cfg.Window, "window", 7*24*time.Hour, "how far back to look for uncopied events")
 	allowPrivate := flag.Bool("allow-private", false,
 		"let endpoints resolve to private and loopback addresses (local development only)")
+	metricsAddr := flag.String("metrics-addr", "", "serve Prometheus metrics at http://<addr>/metrics (off if empty)")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	var err error
 	switch {
 	case flag.NArg() == 0:
-		err = run(cfg, *allowPrivate, log)
+		err = run(cfg, *allowPrivate, *metricsAddr, log)
 	case flag.Arg(0) == "replay" && flag.NArg() == 2:
 		err = replay(flag.Arg(1), log)
 	default:
@@ -83,7 +86,7 @@ func replay(delivery string, log *slog.Logger) error {
 	return nil
 }
 
-func run(cfg dispatcher.Config, allowPrivate bool, log *slog.Logger) error {
+func run(cfg dispatcher.Config, allowPrivate bool, metricsAddr string, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -96,6 +99,21 @@ func run(cfg dispatcher.Config, allowPrivate bool, log *slog.Logger) error {
 	d, err := dispatcher.New(dispatcher.NewStore(pool), dispatcher.NewClient(allowPrivate), cfg, log)
 	if err != nil {
 		return err
+	}
+	if metricsAddr != "" {
+		listener, err := net.Listen("tcp", metricsAddr)
+		if err != nil {
+			return fmt.Errorf("metrics: %w", err)
+		}
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", d.Metrics())
+		server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		defer server.Close()
+		go func() {
+			if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+				log.Error("metrics server stopped", "error", err)
+			}
+		}()
 	}
 	log.Info("webhook-dispatcher started", "workers", cfg.Workers, "allow_private", allowPrivate)
 	d.Run(ctx)

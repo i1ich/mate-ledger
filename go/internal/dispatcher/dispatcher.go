@@ -83,6 +83,8 @@ type Dispatcher struct {
 	client *http.Client
 	cfg    Config
 	log    *slog.Logger
+
+	metrics *metrics
 }
 
 // New checks the configuration and returns a dispatcher that sends with the given client.
@@ -90,7 +92,7 @@ func New(store *Store, client *http.Client, cfg Config, log *slog.Logger) (*Disp
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return &Dispatcher{store: store, client: client, cfg: cfg, log: log}, nil
+	return &Dispatcher{store: store, client: client, cfg: cfg, log: log, metrics: newMetrics(store)}, nil
 }
 
 // Run copies and delivers until ctx is cancelled. It then claims nothing more, lets the sends in
@@ -171,7 +173,11 @@ func (d *Dispatcher) attempt(ctx context.Context, j Job, deadline time.Time) {
 
 	ctx, cancel = context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
-	log := d.log.With("delivery", j.ID, "event", j.EventID, "type", j.EventType, "attempt", j.Attempt)
+	log := d.log.With("delivery", j.ID, "event", j.EventID, "type", j.EventType, "attempt", j.Attempt,
+		"correlation_id", j.CorrelationID())
+	if sendErr != nil {
+		d.metrics.failed.Inc()
+	}
 
 	var owned bool
 	var err error
@@ -224,6 +230,9 @@ func (d *Dispatcher) send(ctx context.Context, j Job) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "mate-ledger-webhooks")
 	req.Header.Set("Mate-Event-Id", j.EventID.String())
+	if id := j.CorrelationID(); id != "" {
+		req.Header.Set("X-Correlation-Id", id)
+	}
 	// Signed now, not at claim time, so every retry carries a fresh timestamp.
 	req.Header.Set(signature.HeaderName, signature.Header(time.Now(), body, j.Secrets...))
 

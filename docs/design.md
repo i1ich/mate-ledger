@@ -21,6 +21,8 @@ Java-side library versions are managed by the Spring Boot BOM; do not pin them s
 | pgx | v5.13.0 | proxy.golang.org |
 | testcontainers-go | v0.45.0 (checked 2026-12-14) | proxy.golang.org |
 | google/uuid | v1.6.0 (checked 2026-12-14) | proxy.golang.org |
+| prometheus/client_golang | v1.25.0 (checked 2026-12-14) | proxy.golang.org |
+| micrometer-registry-prometheus | managed by the Boot BOM | Boot BOM |
 | GitHub Actions | checkout v7, setup-java v6, setup-go v7 | GitHub releases |
 
 ## Ledger
@@ -234,6 +236,7 @@ written by a second short statement.
 - **Failures.** Anything but a 2xx is a failed attempt (see Retries below).
 
 **Body.** `{"id": "<event id>", "type": "payment.captured", "created_at": "...", "data": <outbox payload>}`.
+`data` also holds the `correlation_id` of the request behind the event (see Observability).
 
 **Retries.** After failed attempt *n* the delivery waits a random time in
 `[0, min(cap, base * 2^n)]` (full jitter; base 1 s, cap 1 h), and after 8 attempts it is `DEAD`.
@@ -251,7 +254,8 @@ others turn it `DEAD` once its lease is over.
 **Replay** is a command, not an HTTP endpoint: `webhook-dispatcher replay <delivery id>` (in Compose,
 `docker compose run --rm webhook-dispatcher replay <id>`) puts a `DEAD` delivery back to `PENDING`
 with 0 attempts. It needs only the dispatcher's database role, so the dispatcher stays without a
-listening port and without credentials of its own to guard.
+listening port for commands and without credentials of its own to guard (its only listener is the
+optional metrics one).
 
 **Signatures.** `Mate-Signature: t=<unix>,v1=<hex>`, HMAC-SHA256 over `<t>.<raw body>`, keyed with
 the secret string exactly as issued (`whsec_` included). The request is signed when it is sent, so
@@ -383,6 +387,25 @@ kind through the whole stack and expects exactly one break of that type.
 
 **Limits.** A statement line dated differently from its results line shows as one
 `MISSING_IN_BANK` and one `MISSING_IN_LEDGER` on two dates; there is no matching across dates.
+
+## Observability
+
+**Metrics.** Core serves `payments_total{status}`, `recon_breaks_open` and
+`webhook_deliveries_dead` at `/actuator/prometheus`. The roadmap also names
+`webhook_deliveries_failed_total`: failed attempts happen in the dispatcher and are not all
+recorded in the database, so the dispatcher counts them and serves them, with the dead gauge, at
+`--metrics-addr` (`:9100/metrics` in Compose, off by default).
+
+- `payments_total` is incremented after commit, so a rollback or a replayed request is not counted.
+- The gauges are queries run at scrape time: correct after a restart and across instances.
+- Both endpoints are unauthenticated and carry counts only. Production would keep them on a
+  management network.
+
+**Correlation id.** `X-Correlation-Id` is taken from the request if it is 1-64 harmless characters,
+otherwise generated. Core puts it in the log context (JSON logs), echoes it, and `Outbox` adds it
+to the event payload as `correlation_id`, which the dispatcher logs and sends as the same header.
+It therefore also appears inside `data` of the webhook body. Events caused by a bank file carry the
+id of the request that loaded the file.
 
 ## Deviations from PLAN.md
 
