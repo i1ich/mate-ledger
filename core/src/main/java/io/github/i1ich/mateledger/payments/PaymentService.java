@@ -174,7 +174,7 @@ public class PaymentService {
                 p.description(), next, null, p.capturedAmount(), p.feeAmount(), p.refundedAmount() + refund,
                 p.createdAt(), p.updatedAt());
         Payment saved = payments.update(updated, p.status());
-        outbox.publish("payment", saved.id().toString(), "payment.refunded", Map.of(
+        outbox.publish(saved.merchantId(), "payment", saved.id().toString(), "payment.refunded", Map.of(
                 "payment", PaymentResponse.of(saved),
                 "refund", Map.of("id", refundId, "amount", refund)));
         return saved;
@@ -196,7 +196,7 @@ public class PaymentService {
 
     /** Writes the event for a state change that was just saved; returns the payment for chaining. */
     private Payment emit(String eventType, Payment saved) {
-        outbox.publish("payment", saved.id().toString(), eventType, Map.of("payment", PaymentResponse.of(saved)));
+        outbox.publish(saved.merchantId(), "payment", saved.id().toString(), eventType, Map.of("payment", PaymentResponse.of(saved)));
         return saved;
     }
 

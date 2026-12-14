@@ -1,5 +1,6 @@
 package io.github.i1ich.mateledger.outbox;
 
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -23,12 +24,12 @@ public class Outbox {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void publish(String aggregateType, String aggregateId, String eventType, Object payload) {
+    public void publish(UUID merchantId, String aggregateType, String aggregateId, String eventType, Object payload) {
         jdbc.sql("""
-                INSERT INTO core.outbox_event (aggregate_type, aggregate_id, event_type, payload)
-                VALUES (?, ?, ?, CAST(? AS jsonb))
+                INSERT INTO core.outbox_event (merchant_id, aggregate_type, aggregate_id, event_type, payload)
+                VALUES (?, ?, ?, ?, CAST(? AS jsonb))
                 """)
-                .params(aggregateType, aggregateId, eventType, json.writeValueAsString(payload))
+                .params(merchantId, aggregateType, aggregateId, eventType, json.writeValueAsString(payload))
                 .update();
     }
 }

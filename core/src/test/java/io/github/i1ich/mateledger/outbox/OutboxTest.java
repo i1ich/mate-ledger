@@ -49,6 +49,9 @@ class OutboxTest extends PaymentsTestBase {
         assertThat(e.payload().at("/payment/amount").asLong()).isEqualTo(500);
         assertThat(e.payload().at("/payment/currency").asString()).isEqualTo("USD");
         assertThat(e.payload().at("/payment/merchant_id").asString()).isEqualTo(merchantId);
+        assertThat(jdbc.sql("SELECT merchant_id::text FROM core.outbox_event WHERE aggregate_id = ?")
+                .param(created.str("id")).query(String.class).single())
+                .as("the column the dispatcher routes by").isEqualTo(merchantId);
     }
 
     @Test
@@ -167,6 +170,6 @@ class OutboxTest extends PaymentsTestBase {
     @Test
     void eventsCannotBeWrittenOutsideATransaction(@org.springframework.beans.factory.annotation.Autowired Outbox outbox) {
         org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
-                () -> outbox.publish("payment", "x", "payment.created", Map.of()));
+                () -> outbox.publish(UUID.fromString(merchantId), "payment", "x", "payment.created", Map.of()));
     }
 }

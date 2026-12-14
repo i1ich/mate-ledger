@@ -199,7 +199,22 @@ payouts) need not be UUIDs. Rejected requests (409, 422, 404) change nothing and
 
 ## Webhooks
 
-TBD in steps 10-14.
+Core's Flyway owns every table, including schema `webhooks` (`V5__webhooks.sql`); the Go side only
+reads and writes rows. The dispatcher logs in as a member of the group role `webhook_dispatcher`:
+`SELECT` on `core.outbox_event` and `core.webhook_endpoint`, read/write on `webhooks.delivery`,
+nothing else. The migration creates no login user, so no password is committed with the schema.
+
+**Routing.** `outbox_event.merchant_id` (added in V5) says whose event it is, so the fan-out joins
+on a column and not on a field inside the payload. An endpoint receives only events created after
+it was registered.
+
+**Fan-out** is an anti-join: "recent events that have no delivery for this endpoint". A cursor such
+as "id or `created_at` greater than the last one seen" would skip a transaction that started
+earlier and committed later. The scan is bounded to the last 7 days, which also means an event left
+uncopied for longer than that is never delivered. The unique `(event_id, endpoint_id)` makes
+parallel fan-outs harmless.
+
+Go tests run PostgreSQL 17 with core's migration files applied as they are.
 
 ## ACH and reconciliation
 

@@ -281,8 +281,8 @@ Commit: `feat(go): webhook-sink with on-demand failures`
   limited to a recent window (e.g. last 7 days) so the scan stays bounded.
 
 Tests first:
-- [ ] Event committed late (lower id/created_at than an already-copied one) is still copied.
-- [ ] Running fan-out twice creates no duplicates.
+- [x] Event committed late (lower id/created_at than an already-copied one) is still copied.
+- [x] Running fan-out twice creates no duplicates.
 
 Commit: `feat(dispatcher): copy outbox events to deliveries with an anti-join`
 
