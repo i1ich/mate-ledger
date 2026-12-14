@@ -3,9 +3,12 @@ package dispatcher
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,4 +44,78 @@ func (s *Store) FanOut(ctx context.Context, window time.Duration) (int64, error)
 		return 0, fmt.Errorf("fan out: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// Job is one claimed delivery with everything needed to send it.
+type Job struct {
+	ID uuid.UUID
+	// Attempt is this claim's number. It also identifies the claim: once another dispatcher has
+	// claimed the row again, results carrying an older number are ignored.
+	Attempt   int
+	URL       string
+	EventID   uuid.UUID
+	EventType string
+	CreatedAt time.Time
+	Payload   json.RawMessage
+}
+
+// Claim takes up to limit due deliveries for the length of the lease and commits, so that no
+// transaction is open while they are sent. Due means pending and its time has come, or claimed
+// by someone whose lease ran out. SKIP LOCKED makes parallel claimers take different rows.
+func (s *Store) Claim(ctx context.Context, limit int, lease time.Duration) ([]Job, error) {
+	// One statement, so it is its own transaction. The CTE runs once, which keeps LIMIT exact.
+	rows, err := s.pool.Query(ctx, `
+		WITH due AS (
+			SELECT id FROM webhooks.delivery
+			WHERE (status = 'PENDING' AND next_attempt_at <= now())
+			   OR (status = 'IN_FLIGHT' AND lease_until < now())
+			ORDER BY next_attempt_at
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED)
+		UPDATE webhooks.delivery d
+		SET status = 'IN_FLIGHT', lease_until = now() + make_interval(secs => $2), attempts = d.attempts + 1
+		FROM due, core.outbox_event e, core.webhook_endpoint w
+		WHERE d.id = due.id AND e.id = d.event_id AND w.id = d.endpoint_id
+		RETURNING d.id, d.attempts, w.url, e.id, e.event_type, e.created_at, e.payload`,
+		limit, lease.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
+	jobs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Job, error) {
+		var j Job
+		err := row.Scan(&j.ID, &j.Attempt, &j.URL, &j.EventID, &j.EventType, &j.CreatedAt, &j.Payload)
+		return j, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
+	return jobs, nil
+}
+
+// MarkDelivered records success. It returns false, changing nothing, if the claim is no longer
+// the latest one.
+func (s *Store) MarkDelivered(ctx context.Context, j Job) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhooks.delivery
+		SET status = 'DELIVERED', lease_until = NULL, last_error = NULL
+		WHERE id = $1 AND status = 'IN_FLIGHT' AND attempts = $2`, j.ID, j.Attempt)
+	if err != nil {
+		return false, fmt.Errorf("mark delivered: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// MarkFailed puts the delivery back to be tried again after retryIn. It returns false, changing
+// nothing, if the claim is no longer the latest one.
+func (s *Store) MarkFailed(ctx context.Context, j Job, reason string, retryIn time.Duration) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE webhooks.delivery
+		SET status = 'PENDING', lease_until = NULL, last_error = $3,
+		    next_attempt_at = now() + make_interval(secs => $4)
+		WHERE id = $1 AND status = 'IN_FLIGHT' AND attempts = $2`,
+		j.ID, j.Attempt, reason, retryIn.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("mark failed: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

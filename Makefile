@@ -1,5 +1,5 @@
 # mate-ledger developer commands. Run from WSL2 (see docs/roadmap.md, Evening 0).
-.PHONY: help db-up db-down db-reset psql up down test go-test api-lint verify demo
+.PHONY: help db-up db-down db-reset psql up down test go-test e2e api-lint verify demo
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -17,8 +17,8 @@ db-reset: ## Drop the local database volume and start fresh
 psql: ## Open psql in the database container
 	docker compose exec postgres psql -U mate -d mate_ledger
 
-up: ## Start the whole stack
-	docker compose up -d --wait
+up: ## Build and start the whole stack
+	docker compose up -d --build --wait
 
 down: ## Stop the whole stack
 	docker compose down
@@ -28,6 +28,12 @@ test: ## Java tests (Testcontainers, needs Docker) - available from step 1
 
 go-test: ## Go tests with the race detector - available from step 9
 	cd go && go test -race ./...
+
+e2e: up ## Capture a payment in the running stack and expect the webhook at the sink
+	cd go && DATABASE_URL=postgres://mate:mate@localhost:$${MATE_DB_PORT:-5432}/mate_ledger \
+		CORE_URL=http://localhost:$${MATE_CORE_PORT:-8080} \
+		SINK_URL=http://localhost:$${MATE_SINK_PORT:-8090} \
+		go test -tags e2e -count=1 -v ./e2e
 
 api-lint: ## Lint the OpenAPI contract
 	npx --yes @redocly/cli@2.90.0 lint api/openapi.yaml

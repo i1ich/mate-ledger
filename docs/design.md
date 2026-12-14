@@ -19,6 +19,8 @@ Java-side library versions are managed by the Spring Boot BOM; do not pin them s
 | PostgreSQL JDBC | 42.7.14 | Boot BOM |
 | Go | 1.27.5 | go.dev |
 | pgx | v5.13.0 | proxy.golang.org |
+| testcontainers-go | v0.45.0 (checked 2026-12-14) | proxy.golang.org |
+| google/uuid | v1.6.0 (checked 2026-12-14) | proxy.golang.org |
 | GitHub Actions | checkout v7, setup-java v6, setup-go v7 | GitHub releases |
 
 ## Ledger
@@ -214,7 +216,30 @@ earlier and committed later. The scan is bounded to the last 7 days, which also 
 uncopied for longer than that is never delivered. The unique `(event_id, endpoint_id)` makes
 parallel fan-outs harmless.
 
-Go tests run PostgreSQL 17 with core's migration files applied as they are.
+**Claim, commit, send, record.** A claim marks rows `IN_FLIGHT` with `lease_until`, in one
+statement with `FOR UPDATE SKIP LOCKED`, and commits before any HTTP request. The outcome is
+written by a second short statement.
+
+- **No double send at the same time.** A send's deadline is counted from before the claim, and the
+  send timeout (10 s) must be shorter than the lease (30 s), so a request is over before anyone else
+  may claim the row. A dispatcher claims only as many rows as it has idle workers, so nothing waits
+  in a queue while its lease runs out.
+- **Fencing.** `attempts` grows at claim time and identifies the claim. A result from an owner whose
+  lease was taken over changes nothing. An attempt cut off by a crash is therefore counted too.
+- **At least once, not exactly once.** A dispatcher that dies after sending and before recording
+  sends again. The body carries the event `id` (also in header `Mate-Event-Id`); consumers
+  deduplicate by it. No ordering is promised.
+- **Crash and shutdown.** A killed dispatcher's rows are picked up when their lease ends. On
+  `SIGTERM` it claims nothing more and finishes the sends in progress.
+- **Failures.** Anything but a 2xx goes back to `PENDING` after a fixed 5 s. Backoff, the attempt
+  limit and `DEAD` come in step 13; signatures in step 12; redirect and private-address blocking in
+  step 14. Until step 14 the dispatcher must not be pointed at untrusted URLs.
+
+**Body.** `{"id": "<event id>", "type": "payment.captured", "created_at": "...", "data": <outbox payload>}`.
+
+**Tests.** Go tests run PostgreSQL 17 with core's migration files applied as they are, and connect
+with the dispatcher's own role. The crash test kills a real dispatcher process mid-request.
+`make e2e` captures a payment in the Compose stack and waits for it at the sink.
 
 ## ACH and reconciliation
 

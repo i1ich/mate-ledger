@@ -5,8 +5,8 @@
 Payments core built from scratch: double-entry ledger, idempotent payment API, signed webhooks
 with retries, simulated ACH rail and bank reconciliation. Java 21, Spring Boot, PostgreSQL, Go.
 
-**Status:** v0.1: ledger, payment API, idempotency and transactional outbox. Webhook dispatcher,
-ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
+**Status:** v0.1 (ledger, payment API, idempotency, transactional outbox) plus at-least-once
+webhook delivery in Go. Signatures, backoff, ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
 [docs/roadmap.md](docs/roadmap.md) for the build order and acceptance criteria.
 
 ## What it proves
@@ -23,8 +23,8 @@ ACH rail and reconciliation are next. See [PLAN.md](PLAN.md) for the design and
 flowchart LR
   M[Merchant client] -->|REST + Idempotency-Key| C[core<br/>Java, Spring Boot]
   C --> DB[(PostgreSQL)]
-  DB -->|outbox, read-only| W[webhook-dispatcher<br/>Go, planned]
-  W -->|signed POST| S[webhook-sink<br/>planned]
+  DB -->|outbox, read-only| W[webhook-dispatcher<br/>Go]
+  W -->|signed POST| S[webhook-sink<br/>demo merchant]
 ```
 
 Only the `ledger` package writes postings. Money is `BIGINT` minor units plus a currency code;
@@ -69,7 +69,11 @@ contract: [api/openapi.yaml](api/openapi.yaml).
 ```bash
 make db-up   # PostgreSQL 17 in Docker
 make test    # Java tests against real PostgreSQL (Testcontainers, needs Docker)
+make go-test # Go tests with the race detector (Go and gcc; also needs Docker)
+make e2e     # start the whole stack, capture a payment, expect the webhook at the sink
 ```
+
+Ports are `MATE_DB_PORT` (5432), `MATE_CORE_PORT` (8080) and `MATE_SINK_PORT` (8090).
 
 ## Failure scenarios and their tests
 
@@ -79,7 +83,9 @@ make test    # Java tests against real PostgreSQL (Testcontainers, needs Docker)
 | Duplicate request | `IdempotencyTest` |
 | Double spend | `ConcurrentAuthorizationTest` |
 | Event lost on rollback / duplicated by retries | `OutboxTest` |
-| Merchant down, late return, reconciliation break | planned (steps 11-18) |
+| Dispatcher killed mid-send, two dispatchers at once | `go/internal/dispatcher` tests |
+| Merchant down for longer (backoff, dead letters, replay) | planned (step 13) |
+| Late return, reconciliation break | planned (steps 15-18) |
 
 ## License
 

@@ -294,9 +294,9 @@ Commit: `feat(dispatcher): copy outbox events to deliveries with an anti-join`
 - Result written in a new short transaction.
 
 Tests first:
-- [ ] Two dispatcher instances never send the same delivery at the same time.
-- [ ] A delivery whose lease expired (dispatcher killed) is picked up again.
-- [ ] End-to-end: capture a payment via core API -> sink receives `payment.captured`.
+- [x] Two dispatcher instances never send the same delivery at the same time.
+- [x] A delivery whose lease expired (dispatcher killed) is picked up again.
+- [x] End-to-end: capture a payment via core API -> sink receives `payment.captured`.
 
 Acceptance (Evening 4 "Done when"): captured payment reaches the sink; killing the dispatcher
 mid-run (test kills the process/context) loses no events.
