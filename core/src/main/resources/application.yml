@@ -17,6 +17,9 @@ spring:
     property-naming-strategy: SNAKE_CASE
 
 mate:
+  internal:
+    # Key for /internal endpoints. No default: unset means those endpoints refuse every request.
+    api-key: ${MATE_INTERNAL_API_KEY:}
   fees:
     # Platform fee on capture, in basis points (200 = 2%), rounded half-up to minor units.
     capture-bps: 200

@@ -23,6 +23,8 @@ services:
     build: ./core
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/mate_ledger
+      # Dev-only key for /internal.
+      MATE_INTERNAL_API_KEY: dev-internal-key
     ports:
       - "${MATE_CORE_PORT:-8080}:8080"
     depends_on:

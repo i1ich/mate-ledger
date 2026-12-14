@@ -373,8 +373,8 @@ Goal: deposits and payouts move through pending states; returns are handled.
 - Each item is batched exactly once (`batch_id` set in the same transaction).
 
 Tests first:
-- [ ] Deposit and payout postings match PLAN.md §5.
-- [ ] Building the batch twice for the same date does not include an item twice.
+- [x] Deposit and payout postings match PLAN.md §5.
+- [x] Building the batch twice for the same date does not include an item twice.
 
 Commit: `feat(ach): deposits, payouts and batch file generation`
 

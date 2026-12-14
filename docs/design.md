@@ -288,9 +288,34 @@ dispatcher sees it. Plain `http` is allowed for the demo; production would requi
 with the dispatcher's own role. The crash test kills a real dispatcher process mid-request.
 `make e2e` captures a payment in the Compose stack and waits for it at the sink.
 
-## ACH and reconciliation
+## ACH rail
 
-TBD in steps 15-18.
+**Deposits and payouts** (`V6__ach.sql`). The item id is the journal reference of every entry it
+causes, so each step of an item can be posted only once.
+
+| Step | Entry type |
+|---|---|
+| `POST /v1/deposits` | `DEPOSIT_SUBMITTED` |
+| `POST /v1/payouts` | `PAYOUT_SUBMITTED` |
+
+- A payout locks `MERCHANT_PAYABLE` before reading the balance. One the balance does not cover is
+  stored as `REJECTED` (`insufficient_funds`) and returned with 201, like a declined payment.
+- A `RESTRICTED` customer may still deposit: it is how a negative wallet gets paid back.
+- Events: `deposit.submitted`, `payout.submitted`, `payout.rejected`.
+- Account numbers are stored whole (the batch file needs them); responses and events carry only
+  the last 4 digits.
+
+**Batch file.** `POST /internal/ach/batches?date=` assigns every un-batched item to a new batch and
+returns the CSV as the response, in one transaction. `date` labels the batch; it does not filter
+items. `GET /internal/ach/batches/{id}` (not in PLAN.md section 6) returns the same file again:
+without it a lost response would leave items marked as sent that the bank never got.
+
+**Internal auth.** `/internal` takes one platform key (`MATE_INTERNAL_API_KEY`), compared in
+constant time. There is no default: unset means every internal request is refused.
+
+## Reconciliation
+
+TBD in step 18.
 
 ## Deviations from PLAN.md
 

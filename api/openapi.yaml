@@ -38,6 +38,10 @@ tags:
     description: Payment lifecycle, each step backed by ledger postings.
   - name: webhooks
     description: Where a merchant receives its events, and the secret that signs them.
+  - name: ach
+    description: Wallet top-ups and merchant withdrawals over the simulated ACH rail.
+  - name: internal
+    description: Platform operations on bank files. Take the internal key, not a merchant key.
 
 security:
   - merchantApiKey: []
@@ -380,12 +384,126 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
 
+  /v1/deposits:
+    post:
+      tags: [ach]
+      operationId: createDeposit
+      summary: Top up a wallet by ACH debit
+      description: |
+        The amount stays pending until the bank settles it. A restricted customer may deposit.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDepositRequest'
+      responses:
+        '201':
+          description: Deposit recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deposit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /v1/payouts:
+    post:
+      tags: [ach]
+      operationId: createPayout
+      summary: Withdraw merchant funds by ACH credit
+      description: |
+        The amount leaves MERCHANT_PAYABLE at once. If the balance does not cover it, the payout is
+        stored as REJECTED with `reject_code: insufficient_funds`; that is a result, not an error.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePayoutRequest'
+      responses:
+        '201':
+          description: Payout recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /internal/ach/batches:
+    post:
+      tags: [internal]
+      operationId: buildAchBatch
+      summary: Put every un-batched deposit and payout into a new batch file
+      description: |
+        Each item is batched exactly once, so a second call returns only what was submitted since
+        the first. Columns: `line_id,type,reference,account_number,amount,currency`; `DEBIT` is a
+        deposit, `CREDIT` a payout, `reference` its id.
+      security:
+        - internalApiKey: []
+      parameters:
+        - name: date
+          in: query
+          required: true
+          description: Business date of the batch.
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          $ref: '#/components/responses/BatchFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /internal/ach/batches/{batch_id}:
+    get:
+      tags: [internal]
+      operationId: getAchBatch
+      summary: Download a batch file again
+      security:
+        - internalApiKey: []
+      parameters:
+        - name: batch_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          $ref: '#/components/responses/BatchFile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   securitySchemes:
     merchantApiKey:
       type: http
       scheme: bearer
       description: Merchant API key returned by `POST /v1/merchants`.
+    internalApiKey:
+      type: http
+      scheme: bearer
+      description: Platform key for `/internal`, set with `MATE_INTERNAL_API_KEY`.
 
   parameters:
     IdempotencyKey:
@@ -595,6 +713,106 @@ components:
           format: date-time
           description: Present after a rotation.
 
+    AccountNumber:
+      type: string
+      pattern: '^[0-9]{4,17}$'
+      description: Bank account number. Responses and events show only the last 4 digits.
+
+    CreateDepositRequest:
+      type: object
+      required: [customer_id, amount, currency, account_number]
+      additionalProperties: false
+      properties:
+        customer_id:
+          type: string
+          format: uuid
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/MinorUnits'
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/Currency'
+        account_number:
+          $ref: '#/components/schemas/AccountNumber'
+
+    CreatePayoutRequest:
+      type: object
+      required: [amount, currency, account_number]
+      additionalProperties: false
+      properties:
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/MinorUnits'
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/Currency'
+        account_number:
+          $ref: '#/components/schemas/AccountNumber'
+
+    Deposit:
+      type: object
+      required: [id, merchant_id, customer_id, amount, currency, account_number_last4, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/MinorUnits'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        account_number_last4:
+          type: string
+        status:
+          type: string
+          enum: [SUBMITTED, SETTLED, RETURNED]
+        return_code:
+          type: [string, 'null']
+          examples: [R01]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Payout:
+      type: object
+      required: [id, merchant_id, amount, currency, account_number_last4, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        reject_code:
+          type: [string, 'null']
+          enum: [insufficient_funds, null]
+        amount:
+          $ref: '#/components/schemas/MinorUnits'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        account_number_last4:
+          type: string
+        status:
+          type: string
+          enum: [SUBMITTED, REJECTED, SETTLED, RETURNED]
+        return_code:
+          type: [string, 'null']
+          examples: [R01]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
     Problem:
       type: object
       description: RFC 9457 problem details with a machine-readable `code`.
@@ -619,6 +837,17 @@ components:
           examples: [invalid_state_transition]
 
   responses:
+    BatchFile:
+      description: The batch as CSV.
+      headers:
+        Mate-Batch-Id:
+          schema:
+            type: string
+            format: uuid
+      content:
+        text/csv:
+          schema:
+            type: string
     BadRequest:
       description: |
         Malformed request. Codes: `validation_error`, `missing_idempotency_key`.
@@ -627,7 +856,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Missing or unknown API key. Code `unauthorized`.
+      description: Missing or unknown key. Code `unauthorized`.
       content:
         application/problem+json:
           schema:
