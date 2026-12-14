@@ -356,7 +356,7 @@ Commit: `feat(dispatcher): block redirects and private addresses`
 ### Milestone v0.2
 
 - [x] README: webhook section, signature verification example.
-- [ ] `git tag -a v0.2` and push.
+- [x] `git tag -a v0.2` and push.
 
 ---
 
