@@ -313,6 +313,18 @@ without it a lost response would leave items marked as sent that the bank never 
 **Internal auth.** `/internal` takes one platform key (`MATE_INTERNAL_API_KEY`), compared in
 constant time. There is no default: unset means every internal request is refused.
 
+**bank-sim** (`go/cmd/bank-sim`) plays the bank. The end of the account number decides: `01` is
+returned R01 and `03` R03 before settlement, `91` settles and is returned R01 on `--return-date`
+(default: two days after `--date`), anything else settles. It writes:
+
+- results: `line_id,reference,type,outcome,return_code,date,amount,currency`;
+- statement: `line_id,date,reference,amount,description`, amount signed as the platform's bank
+  account sees it (money in is positive).
+
+A result or statement `line_id` is the batch `line_id` plus `-S` (settled) or `-R` (returned), so it
+is unique and the same input always gives the same files. Late returns are in the same two files,
+after all the settlements.
+
 ## Reconciliation
 
 TBD in step 18.

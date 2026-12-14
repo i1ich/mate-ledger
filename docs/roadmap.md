@@ -387,7 +387,7 @@ Commit: `feat(ach): deposits, payouts and batch file generation`
 - Deterministic output for the same input (golden-file tests).
 
 Tests first:
-- [ ] Golden files for normal, `01`, `03`, `91` cases.
+- [x] Golden files for normal, `01`, `03`, `91` cases.
 
 Commit: `feat(bank-sim): settle batches and produce results and statements`
 
