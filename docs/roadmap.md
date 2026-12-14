@@ -462,7 +462,7 @@ Commit: `docs: README, design notes and make demo`
 ### Milestone v1.0
 
 - [x] All README checklist items in PLAN.md §9 ticked.
-- [ ] `git tag -a v1.0` and push.
+- [x] `git tag -a v1.0` and push.
 
 ---
 
