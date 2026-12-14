@@ -345,8 +345,8 @@ Commit: `feat(dispatcher): exponential backoff with full jitter, dead letters an
 - Response body read is size-limited.
 
 Tests first:
-- [ ] Redirect response is a failed attempt, not followed.
-- [ ] URL resolving to 127.0.0.1 is refused without the flag, allowed with it.
+- [x] Redirect response is a failed attempt, not followed.
+- [x] URL resolving to 127.0.0.1 is refused without the flag, allowed with it.
 
 Acceptance (Evening 5 "Done when"): down-then-up delivers; all-attempts-down is `DEAD` and replay
 delivers; `go test -race ./...` clean.

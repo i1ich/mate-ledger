@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,13 +31,15 @@ func main() {
 	flag.DurationVar(&cfg.RetryCap, "retry-cap", time.Hour, "backoff: and never longer than this")
 	flag.IntVar(&cfg.MaxAttempts, "max-attempts", 8, "attempts before a delivery is DEAD")
 	flag.DurationVar(&cfg.Window, "window", 7*24*time.Hour, "how far back to look for uncopied events")
+	allowPrivate := flag.Bool("allow-private", false,
+		"let endpoints resolve to private and loopback addresses (local development only)")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	var err error
 	switch {
 	case flag.NArg() == 0:
-		err = run(cfg, log)
+		err = run(cfg, *allowPrivate, log)
 	case flag.Arg(0) == "replay" && flag.NArg() == 2:
 		err = replay(flag.Arg(1), log)
 	default:
@@ -82,7 +83,7 @@ func replay(delivery string, log *slog.Logger) error {
 	return nil
 }
 
-func run(cfg dispatcher.Config, log *slog.Logger) error {
+func run(cfg dispatcher.Config, allowPrivate bool, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -92,11 +93,11 @@ func run(cfg dispatcher.Config, log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	d, err := dispatcher.New(dispatcher.NewStore(pool), &http.Client{}, cfg, log)
+	d, err := dispatcher.New(dispatcher.NewStore(pool), dispatcher.NewClient(allowPrivate), cfg, log)
 	if err != nil {
 		return err
 	}
-	log.Info("webhook-dispatcher started", "workers", cfg.Workers)
+	log.Info("webhook-dispatcher started", "workers", cfg.Workers, "allow_private", allowPrivate)
 	d.Run(ctx)
 	return nil
 }

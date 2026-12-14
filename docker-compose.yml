@@ -63,6 +63,8 @@ services:
       context: ./go
       args:
         CMD: webhook-dispatcher
+    # The demo merchant is on the private Compose network. Never set this outside local development.
+    command: ["--allow-private"]
     environment:
       DATABASE_URL: postgres://dispatcher:dispatcher@postgres:5432/mate_ledger
     restart: on-failure

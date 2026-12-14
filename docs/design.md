@@ -231,7 +231,7 @@ written by a second short statement.
   deduplicate by it. No ordering is promised.
 - **Crash and shutdown.** A killed dispatcher's rows are picked up when their lease ends. On
   `SIGTERM` it claims nothing more and finishes the sends in progress.
-- **Failures.** Anything but a 2xx is a failed attempt (next paragraph). Until step 14 the\n  dispatcher must not be pointed at untrusted URLs. Until step 14 the dispatcher must not be pointed at untrusted URLs.
+- **Failures.** Anything but a 2xx is a failed attempt (see Retries below).
 
 **Body.** `{"id": "<event id>", "type": "payment.captured", "created_at": "...", "data": <outbox payload>}`.
 
@@ -266,6 +266,23 @@ The two endpoint writes go through the idempotency filter like every `/v1` write
 secret included, is stored in `core.idempotency_key` and a retry with the same key returns the same
 secret. That is the same database that already holds the secret, and the dispatcher role cannot read
 that table. It differs from merchant sign-up, where the API key is otherwise stored only as a hash.
+
+**Outbound safety.** Merchants choose the URLs, so without limits a webhook is a way to make the
+dispatcher call things inside its own network (SSRF).
+
+- **No redirects.** A 3xx is a failed attempt.
+- **Public addresses only,** checked in `net.Dialer.Control`: after DNS resolution, on the address
+  about to be connected to, so DNS rebinding cannot get around it. Refused: private (`10/8`,
+  `172.16/12`, `192.168/16`, `fc00::/7`), loopback, link-local (which holds cloud metadata),
+  multicast and unspecified, also in IPv4-mapped form. Beyond the roadmap's list: `100.64/10`,
+  `0/8`, `198.18/15`, `240/4`, and the NAT64, 6to4 and IPv4-compatible ranges that can carry a
+  private IPv4 address inside an IPv6 one.
+- **No proxy.** `HTTP_PROXY` is ignored: behind a proxy the dialer would check the proxy's address.
+- **Bounded response:** 64 KiB of headers and 64 KiB of body; the send timeout covers the rest.
+- `--allow-private` turns the address check off. Compose sets it, because the demo sink is private.
+
+Core accepts any well-formed http(s) URL: only the address actually dialled matters, and only the
+dispatcher sees it. Plain `http` is allowed for the demo; production would require `https`.
 
 **Tests.** Go tests run PostgreSQL 17 with core's migration files applied as they are, and connect
 with the dispatcher's own role. The crash test kills a real dispatcher process mid-request.

@@ -351,7 +351,7 @@ func TestKilledDispatcherLosesNoEvents(t *testing.T) {
 		db.Event(t, merchant)
 	}
 	run := func() *exec.Cmd {
-		cmd := exec.Command(binary, "--workers=4", "--lease=2s", "--send-timeout=1500ms", "--poll=50ms")
+		cmd := exec.Command(binary, "--workers=4", "--lease=2s", "--send-timeout=1500ms", "--poll=50ms", "--allow-private")
 		cmd.Env = append(cmd.Environ(), "DATABASE_URL="+db.DispatcherURL)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
