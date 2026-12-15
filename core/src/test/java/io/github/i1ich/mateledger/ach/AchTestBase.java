@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.i1ich.mateledger.payments.PaymentsTestBase;
 import io.github.i1ich.mateledger.support.ApiClient.Response;
+import io.github.i1ich.mateledger.support.Contract;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Deposits, payouts and the /internal file endpoints, on top of the merchant and customer setup. */
 public abstract class AchTestBase extends PaymentsTestBase {
@@ -48,8 +50,14 @@ public abstract class AchTestBase extends PaymentsTestBase {
         if (csv != null) {
             request.contentType(MediaType.parseMediaType("text/csv")).body(csv);
         }
-        return request.exchange((req, res) -> new FileResponse(res.getStatusCode().value(),
-                res.getHeaders().getFirst("Mate-Batch-Id"), res.bodyTo(String.class)));
+        return request.exchange((req, res) -> {
+            String body = res.bodyTo(String.class);
+            MediaType type = res.getHeaders().getContentType();
+            boolean json = type != null && type.getSubtype().endsWith("json");
+            Contract.checkResponse("POST", path, res.getStatusCode().value(),
+                    json ? JsonMapper.shared().readTree(body) : null);
+            return new FileResponse(res.getStatusCode().value(), res.getHeaders().getFirst("Mate-Batch-Id"), body);
+        });
     }
 
     protected FileResponse buildBatch(String date) {

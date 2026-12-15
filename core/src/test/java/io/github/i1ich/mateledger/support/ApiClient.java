@@ -6,7 +6,10 @@ import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
-/** Thin HTTP client for tests: real requests against the running app, any status code accepted. */
+/**
+ * Thin HTTP client for tests: real requests against the running app, any status code accepted.
+ * Every response must be one that api/openapi.yaml allows ({@link Contract}).
+ */
 public final class ApiClient {
 
     private final RestClient http;
@@ -47,7 +50,8 @@ public final class ApiClient {
         if (body != null) {
             request.contentType(MediaType.APPLICATION_JSON).body(body);
         }
-        return request.exchange((req, res) -> new Response(res.getStatusCode().value(), res.bodyTo(JsonNode.class)));
+        return request.exchange((req, res) -> checked("POST", path,
+                new Response(res.getStatusCode().value(), res.bodyTo(JsonNode.class))));
     }
 
     public Response get(String path, String apiKey) {
@@ -55,6 +59,12 @@ public final class ApiClient {
         if (apiKey != null) {
             request.header("Authorization", "Bearer " + apiKey);
         }
-        return request.exchange((req, res) -> new Response(res.getStatusCode().value(), res.bodyTo(JsonNode.class)));
+        return request.exchange((req, res) -> checked("GET", path,
+                new Response(res.getStatusCode().value(), res.bodyTo(JsonNode.class))));
+    }
+
+    private static Response checked(String method, String path, Response response) {
+        Contract.checkResponse(method, path, response.status(), response.body());
+        return response;
     }
 }

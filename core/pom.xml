@@ -18,6 +18,8 @@
 
     <properties>
         <java.version>21</java.version>
+        <!-- Not managed by the Boot BOM. 3.x is the line for Jackson 3. Checked 2026-12-15. -->
+        <json-schema-validator.version>3.0.9</json-schema-validator.version>
     </properties>
 
     <dependencies>
@@ -84,6 +86,13 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Checks real responses, events and bank files against the schemas in api/. -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>${json-schema-validator.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: mate-ledger API
-  version: 0.1.0
+  version: 1.0.0
   summary: Simulated payments core with a double-entry ledger.
   description: |
     A learning project: a simulated payments core. It does not process real money.
@@ -14,12 +14,24 @@ info:
     returned once, when the merchant is created, and stored only as a hash.
 
     **Idempotency.** Every `/v1` write requires an `Idempotency-Key` header. Repeating a request
-    with the same key and body returns the stored response; the same key with a different body
-    returns 422 `idempotency_key_reused`. Only successful (2xx) responses are stored; a replay
-    carries the header `Idempotent-Replayed: true`. After any error the key is free again.
+    with the same key, path and body returns the stored response: the same status and the same JSON
+    value (field order may differ). The same key with another path or body returns 422
+    `idempotency_key_reused`. JSON bodies are compared by value, so field order does not matter.
+    Only successful (2xx) responses are stored; a replay carries the header
+    `Idempotent-Replayed: true`. After any error the key is free again.
     `POST /v1/merchants` requires the header but is not replayed.
 
     **Errors** use `application/problem+json` (RFC 9457) with an extra machine-readable `code`.
+    `x-error-codes` lists every code an operation can answer with. Requests that reach no operation
+    get `http_404`, `http_405` or `http_415`.
+
+    **Request bodies are strict.** An unknown field, or a value of another JSON type, is a 400
+    `validation_error`. Where the code does not do this yet: docs/spec.md, "Known divergences".
+
+    **Correlation.** Send `X-Correlation-Id` to choose the id of a request. Every response carries it.
+
+    State machines, the order of checks and the invariants: docs/spec.md. Bank file formats:
+    api/bank-files.schema.json.
   license:
     name: MIT
     identifier: MIT
@@ -51,6 +63,7 @@ paths:
     post:
       tags: [merchants]
       operationId: createMerchant
+      x-error-codes: [missing_idempotency_key, validation_error, internal_error]
       summary: Create a merchant and its MERCHANT_PAYABLE account
       description: |
         Self-service sign-up for the demo, so it needs no API key. The response holds the
@@ -67,19 +80,24 @@ paths:
       responses:
         '201':
           description: Merchant created
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MerchantCreated'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/customers:
     post:
       tags: [customers]
       operationId: createCustomer
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, http_413, internal_error]
       summary: Create a customer wallet and its three accounts
       description: |
         Creates CUSTOMER_PENDING, CUSTOMER_AVAILABLE and CUSTOMER_HELD accounts. The customer
@@ -95,6 +113,11 @@ paths:
       responses:
         '201':
           description: Customer created
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -103,13 +126,18 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/accounts/{account_id}/balance:
     get:
       tags: [accounts]
       operationId: getAccountBalance
+      x-error-codes: [unauthorized, validation_error, not_found, internal_error]
       summary: Balance calculated from postings
       description: |
         Shown in the account's natural direction: a customer wallet holding 10.00 USD returns
@@ -125,19 +153,29 @@ paths:
       responses:
         '200':
           description: Current balance
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Balance'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments:
     post:
       tags: [payments]
       operationId: createPayment
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, unsupported_currency, http_413,
+                       internal_error]
       summary: Create a payment in state CREATED
       description: No money moves until the payment is authorized.
       parameters:
@@ -151,6 +189,11 @@ paths:
       responses:
         '201':
           description: Payment created
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -161,32 +204,47 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments/{payment_id}:
     get:
       tags: [payments]
       operationId: getPayment
+      x-error-codes: [unauthorized, validation_error, not_found, internal_error]
       summary: Current state of a payment
       parameters:
         - $ref: '#/components/parameters/PaymentId'
       responses:
         '200':
           description: The payment
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments/{payment_id}/authorize:
     post:
       tags: [payments]
       operationId: authorizePayment
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, invalid_state_transition, http_413,
+                       internal_error]
       summary: Hold the amount on the customer's wallet (CREATED -> AUTHORIZED or DECLINED)
       description: |
         Moves the amount from CUSTOMER_AVAILABLE to CUSTOMER_HELD. If the available balance is
@@ -198,23 +256,37 @@ paths:
       responses:
         '200':
           description: Payment is AUTHORIZED or DECLINED
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments/{payment_id}/capture:
     post:
       tags: [payments]
       operationId: capturePayment
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, invalid_state_transition,
+                       amount_exceeds_authorized, http_413, internal_error]
       summary: Capture all or part of the hold (AUTHORIZED -> CAPTURED)
       description: |
         One capture per payment. The captured amount, minus the platform fee, goes to the
@@ -232,6 +304,11 @@ paths:
       responses:
         '200':
           description: Payment is CAPTURED
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -244,13 +321,20 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments/{payment_id}/void:
     post:
       tags: [payments]
       operationId: voidPayment
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, invalid_state_transition, http_413,
+                       internal_error]
       summary: Release the whole hold (AUTHORIZED -> VOIDED)
       parameters:
         - $ref: '#/components/parameters/PaymentId'
@@ -258,23 +342,38 @@ paths:
       responses:
         '200':
           description: Payment is VOIDED
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payments/{payment_id}/refund:
     post:
       tags: [payments]
       operationId: refundPayment
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, invalid_state_transition,
+                       amount_exceeds_refundable, insufficient_merchant_balance, http_413,
+                       internal_error]
       summary: Return captured money to the customer (-> PARTIALLY_REFUNDED or REFUNDED)
       description: |
         Moves money from MERCHANT_PAYABLE back to CUSTOMER_AVAILABLE. The platform keeps its fee,
@@ -293,6 +392,11 @@ paths:
       responses:
         '200':
           description: Payment is PARTIALLY_REFUNDED or REFUNDED
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -305,13 +409,19 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/webhook-endpoints:
     post:
       tags: [webhooks]
       operationId: createWebhookEndpoint
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, http_413, internal_error]
       summary: Register a URL and get its signing secret
       description: |
         The endpoint receives the events created from now on, each as
@@ -341,6 +451,11 @@ paths:
       responses:
         '201':
           description: Endpoint registered
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -349,13 +464,19 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/webhook-endpoints/{endpoint_id}/rotate-secret:
     post:
       tags: [webhooks]
       operationId: rotateWebhookSecret
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, http_413, internal_error]
       summary: Issue a new signing secret
       description: |
         For 24 hours requests are signed with both the new and the previous secret. Rotating
@@ -371,6 +492,11 @@ paths:
       responses:
         '200':
           description: The new secret
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -381,13 +507,20 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/deposits:
     post:
       tags: [ach]
       operationId: createDeposit
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, not_found, unsupported_currency, http_413,
+                       internal_error]
       summary: Top up a wallet by ACH debit
       description: |
         The amount stays pending until the bank settles it. A restricted customer may deposit.
@@ -402,6 +535,11 @@ paths:
       responses:
         '201':
           description: Deposit recorded
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -412,13 +550,19 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /v1/payouts:
     post:
       tags: [ach]
       operationId: createPayout
+      x-error-codes: [unauthorized, missing_idempotency_key, validation_error,
+                       idempotency_key_reused, unsupported_currency, http_413, internal_error]
       summary: Withdraw merchant funds by ACH credit
       description: |
         The amount leaves MERCHANT_PAYABLE at once. If the balance does not cover it, the payout is
@@ -434,6 +578,11 @@ paths:
       responses:
         '201':
           description: Payout recorded
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -442,13 +591,18 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/ach/batches:
     post:
       tags: [internal]
       operationId: buildAchBatch
+      x-error-codes: [unauthorized, validation_error, internal_error]
       summary: Put every un-batched deposit and payout into a new batch file
       description: |
         Each item is batched exactly once, so a second call returns only what was submitted since
@@ -471,11 +625,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/ach/batches/{batch_id}:
     get:
       tags: [internal]
       operationId: getAchBatch
+      x-error-codes: [unauthorized, validation_error, not_found, internal_error]
       summary: Download a batch file again
       security:
         - internalApiKey: []
@@ -489,15 +646,21 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/BatchFile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/ach/results:
     post:
       tags: [internal]
       operationId: loadAchResults
+      x-error-codes: [unauthorized, validation_error, unknown_reference, result_mismatch,
+                       invalid_state_transition, internal_error]
       summary: Apply the bank's settlements and returns
       description: |
         Columns: `line_id,reference,type,outcome,return_code,date,amount,currency`. One file is one
@@ -519,11 +682,14 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/statements:
     post:
       tags: [internal]
       operationId: loadBankStatement
+      x-error-codes: [unauthorized, validation_error, internal_error]
       summary: Store the lines of a bank statement
       description: |
         Columns: `line_id,date,reference,amount,description`, amount signed as the platform's bank
@@ -539,11 +705,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/recon/runs:
     post:
       tags: [internal]
       operationId: runReconciliation
+      x-error-codes: [unauthorized, validation_error, internal_error]
       summary: Match the statement lines of a business date to BANK_CASH postings
       description: |
         Lines and postings are matched by reference and signed amount. Differences are stored as
@@ -561,6 +730,9 @@ paths:
       responses:
         '200':
           description: What the run found.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
@@ -569,11 +741,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/recon/breaks:
     get:
       tags: [internal]
       operationId: listReconBreaks
+      x-error-codes: [unauthorized, validation_error, internal_error]
       summary: List breaks
       security:
         - internalApiKey: []
@@ -591,6 +766,9 @@ paths:
       responses:
         '200':
           description: Breaks, oldest business date first.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
@@ -601,11 +779,15 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /internal/recon/breaks/{break_id}/resolve:
     post:
       tags: [internal]
       operationId: resolveReconBreak
+      x-error-codes: [unauthorized, validation_error, not_found, invalid_state_transition,
+                       internal_error]
       summary: Close an open break, saying why
       security:
         - internalApiKey: []
@@ -629,9 +811,13 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 1000
+                  pattern: '^[^\u0000]*\S[^\u0000]*$'
       responses:
         '200':
           description: The resolved break.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
@@ -644,8 +830,64 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+webhooks:
+  event:
+    post:
+      tags: [webhooks]
+      operationId: receiveEvent
+      summary: What the dispatcher sends to a registered endpoint
+      description: |
+        At least once and in no particular order: deduplicate by `id`. Any 2xx acknowledges the event;
+        anything else, a redirect or no answer within 10 seconds is a failed attempt and is retried.
+      security: []
+      parameters:
+        - name: Mate-Signature
+          in: header
+          required: true
+          description: HMAC-SHA256 over `<t>.<raw body>`; two `v1` values during a secret rotation.
+          schema:
+            type: string
+            pattern: '^t=[0-9]+(,v1=[0-9a-f]{64}){1,2}$'
+        - name: Mate-Event-Id
+          in: header
+          required: true
+          description: Same as `id` in the body.
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-Id
+          in: header
+          required: false
+          description: Same as `data.correlation_id`; absent if the event has none.
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEvent'
+      responses:
+        '2XX':
+          description: Received. The response body is ignored.
+        '4XX':
+          description: Failed attempt, retried like any other failure.
 
 components:
+  headers:
+    CorrelationId:
+      description: The request's correlation id, sent by the caller or generated.
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+    IdempotentReplayed:
+      description: Present, as `true`, only when this is the stored response of an earlier request.
+      schema:
+        type: string
+        enum: ['true']
+
   securitySchemes:
     merchantApiKey:
       type: http
@@ -666,6 +908,7 @@ components:
         type: string
         minLength: 1
         maxLength: 255
+        pattern: '\S'
     PaymentId:
       name: payment_id
       in: path
@@ -697,7 +940,8 @@ components:
 
     ReconBreak:
       type: object
-      required: [id, business_date, type, reference, status, created_at]
+      required: [id, business_date, type, reference, statement_line_id, statement_amount,
+                 ledger_entry_type, ledger_amount, status, resolution_reason, created_at, resolved_at]
       properties:
         id:
           type: string
@@ -732,6 +976,16 @@ components:
         resolved_at:
           type: [string, 'null']
           format: date-time
+      allOf:
+        - if: {properties: {status: {const: OPEN}}}
+          then: {properties: {resolution_reason: {type: 'null'}, resolved_at: {type: 'null'}}}
+          else: {properties: {resolution_reason: {type: string}, resolved_at: {type: string}}}
+        - if: {properties: {type: {const: MISSING_IN_BANK}}}
+          then: {properties: {statement_line_id: {type: 'null'}, statement_amount: {type: 'null'}}}
+          else: {properties: {statement_line_id: {type: string}, statement_amount: {type: integer}}}
+        - if: {properties: {type: {enum: [MISSING_IN_BANK, AMOUNT_MISMATCH]}}}
+          then: {properties: {ledger_entry_type: {type: string}, ledger_amount: {type: integer}}}
+          else: {properties: {ledger_entry_type: {type: 'null'}, ledger_amount: {type: 'null'}}}
 
     Currency:
       type: string
@@ -752,6 +1006,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+          pattern: '^[^\u0000]*\S[^\u0000]*$'
 
     MerchantCreated:
       type: object
@@ -781,6 +1036,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+          pattern: '^[^\u0000]*\S[^\u0000]*$'
 
     Customer:
       type: object
@@ -824,8 +1080,8 @@ components:
           format: int64
         code:
           type: string
-          enum: [BANK_CASH, ACH_RECEIVABLE, CUSTOMER_PENDING, CUSTOMER_AVAILABLE, CUSTOMER_HELD,
-                 MERCHANT_PAYABLE, PAYOUT_IN_TRANSIT, FEE_REVENUE]
+          description: Platform accounts are never visible to a merchant, so they are not listed.
+          enum: [CUSTOMER_PENDING, CUSTOMER_AVAILABLE, CUSTOMER_HELD, MERCHANT_PAYABLE]
         currency:
           $ref: '#/components/schemas/Currency'
         amount:
@@ -848,6 +1104,7 @@ components:
         description:
           type: string
           maxLength: 500
+          pattern: '^[^\u0000]*$'
 
     AmountRequest:
       type: object
@@ -857,7 +1114,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/MinorUnits'
           minimum: 1
-          description: Omit to use the full remaining amount.
+          description: |
+            Omit the field (or the whole body) to use the full remaining amount. There is no other
+            way to ask for it: `null` is not valid.
 
     PaymentStatus:
       type: string
@@ -865,8 +1124,8 @@ components:
 
     Payment:
       type: object
-      required: [id, merchant_id, customer_id, amount, currency, status, captured_amount,
-                 refunded_amount, fee_amount, created_at, updated_at]
+      required: [id, merchant_id, customer_id, amount, currency, description, status, decline_code,
+                 captured_amount, refunded_amount, fee_amount, created_at, updated_at]
       properties:
         id:
           type: string
@@ -900,6 +1159,16 @@ components:
         updated_at:
           type: string
           format: date-time
+      allOf:
+        - if: {properties: {status: {const: DECLINED}}}
+          then: {properties: {decline_code: {type: string}}}
+          else: {properties: {decline_code: {type: 'null'}}}
+        - if: {properties: {status: {enum: [CREATED, AUTHORIZED, DECLINED, VOIDED]}}}
+          then: {properties: {captured_amount: {const: 0}, refunded_amount: {const: 0}, fee_amount: {const: 0}}}
+          else: {properties: {captured_amount: {minimum: 1}}}
+        - if: {properties: {status: {enum: [PARTIALLY_REFUNDED, REFUNDED]}}}
+          then: {properties: {refunded_amount: {minimum: 1}}}
+          else: {properties: {refunded_amount: {const: 0}}}
 
     WebhookEndpoint:
       type: object
@@ -960,7 +1229,8 @@ components:
 
     Deposit:
       type: object
-      required: [id, merchant_id, customer_id, amount, currency, account_number_last4, status, created_at, updated_at]
+      required: [id, merchant_id, customer_id, amount, currency, account_number_last4, status, return_code,
+                 created_at, updated_at]
       properties:
         id:
           type: string
@@ -977,6 +1247,7 @@ components:
           $ref: '#/components/schemas/Currency'
         account_number_last4:
           type: string
+          pattern: '^[0-9]{4}$'
         status:
           type: string
           enum: [SUBMITTED, SETTLED, RETURNED]
@@ -989,10 +1260,15 @@ components:
         updated_at:
           type: string
           format: date-time
+      allOf:
+        - if: {properties: {status: {const: RETURNED}}}
+          then: {properties: {return_code: {type: string, minLength: 1}}}
+          else: {properties: {return_code: {type: 'null'}}}
 
     Payout:
       type: object
-      required: [id, merchant_id, amount, currency, account_number_last4, status, created_at, updated_at]
+      required: [id, merchant_id, amount, currency, account_number_last4, status, reject_code, return_code,
+                 created_at, updated_at]
       properties:
         id:
           type: string
@@ -1009,6 +1285,7 @@ components:
           $ref: '#/components/schemas/Currency'
         account_number_last4:
           type: string
+          pattern: '^[0-9]{4}$'
         status:
           type: string
           enum: [SUBMITTED, REJECTED, SETTLED, RETURNED]
@@ -1021,6 +1298,166 @@ components:
         updated_at:
           type: string
           format: date-time
+      allOf:
+        - if: {properties: {status: {const: RETURNED}}}
+          then: {properties: {return_code: {type: string, minLength: 1}}}
+          else: {properties: {return_code: {type: 'null'}}}
+        - if: {properties: {status: {const: REJECTED}}}
+          then: {properties: {reject_code: {type: string}}}
+          else: {properties: {reject_code: {type: 'null'}}}
+
+    CorrelationId:
+      type: string
+      pattern: '^[A-Za-z0-9._:-]{1,64}$'
+      description: An incoming value that does not fit is ignored and a UUID is generated instead.
+
+    WebhookEvent:
+      description: |
+        One event. `data` holds the object as it was right after the change, in the same shape as the
+        API response. The `type` fixes the status the object has.
+      oneOf:
+        - $ref: '#/components/schemas/PaymentEvent'
+        - $ref: '#/components/schemas/PaymentRefundedEvent'
+        - $ref: '#/components/schemas/DepositEvent'
+        - $ref: '#/components/schemas/PayoutEvent'
+
+    PaymentEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [payment.created, payment.authorized, payment.declined, payment.captured, payment.voided]
+        created_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [payment]
+          properties:
+            payment:
+              $ref: '#/components/schemas/Payment'
+            correlation_id:
+              $ref: '#/components/schemas/CorrelationId'
+      allOf:
+        - if: {properties: {type: {const: payment.created}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {const: CREATED}}}}}}}
+        - if: {properties: {type: {const: payment.authorized}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {const: AUTHORIZED}}}}}}}
+        - if: {properties: {type: {const: payment.declined}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {const: DECLINED}}}}}}}
+        - if: {properties: {type: {const: payment.captured}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {const: CAPTURED}}}}}}}
+        - if: {properties: {type: {const: payment.voided}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {const: VOIDED}}}}}}}
+
+    PaymentRefundedEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [payment.refunded]
+        created_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [payment, refund]
+          properties:
+            payment:
+              $ref: '#/components/schemas/Payment'
+            refund:
+              type: object
+              required: [id, amount]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                amount:
+                  allOf:
+                    - $ref: '#/components/schemas/MinorUnits'
+                  minimum: 1
+            correlation_id:
+              $ref: '#/components/schemas/CorrelationId'
+      allOf:
+        - if: {properties: {type: {const: payment.refunded}}}
+          then: {properties: {data: {properties: {payment: {properties: {status: {enum: [PARTIALLY_REFUNDED, REFUNDED]}}}}}}}
+
+    DepositEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [deposit.submitted, deposit.settled, deposit.returned]
+        created_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [deposit]
+          properties:
+            deposit:
+              $ref: '#/components/schemas/Deposit'
+            correlation_id:
+              $ref: '#/components/schemas/CorrelationId'
+      allOf:
+        - if: {properties: {type: {const: deposit.submitted}}}
+          then: {properties: {data: {properties: {deposit: {properties: {status: {const: SUBMITTED}}}}}}}
+        - if: {properties: {type: {const: deposit.settled}}}
+          then: {properties: {data: {properties: {deposit: {properties: {status: {const: SETTLED}}}}}}}
+        - if: {properties: {type: {const: deposit.returned}}}
+          then: {properties: {data: {properties: {deposit: {properties: {status: {const: RETURNED}}}}}}}
+
+    PayoutEvent:
+      type: object
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [payout.submitted, payout.rejected, payout.settled, payout.returned]
+        created_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [payout]
+          properties:
+            payout:
+              $ref: '#/components/schemas/Payout'
+            correlation_id:
+              $ref: '#/components/schemas/CorrelationId'
+      allOf:
+        - if: {properties: {type: {const: payout.submitted}}}
+          then: {properties: {data: {properties: {payout: {properties: {status: {const: SUBMITTED}}}}}}}
+        - if: {properties: {type: {const: payout.rejected}}}
+          then: {properties: {data: {properties: {payout: {properties: {status: {const: REJECTED}}}}}}}
+        - if: {properties: {type: {const: payout.settled}}}
+          then: {properties: {data: {properties: {payout: {properties: {status: {const: SETTLED}}}}}}}
+        - if: {properties: {type: {const: payout.returned}}}
+          then: {properties: {data: {properties: {payout: {properties: {status: {const: RETURNED}}}}}}}
+
+    ErrorCode:
+      type: string
+      description: |
+        Stable code to branch on. `http_<status>` is an error of the HTTP layer itself.
+      enum: [unauthorized, missing_idempotency_key, validation_error, not_found, invalid_state_transition,
+             insufficient_merchant_balance, idempotency_key_reused, unsupported_currency,
+             amount_exceeds_authorized, amount_exceeds_refundable, unknown_reference, result_mismatch,
+             internal_error, http_404, http_405, http_406, http_413, http_415]
 
     Problem:
       type: object
@@ -1041,9 +1478,7 @@ components:
           type: string
           format: uri-reference
         code:
-          type: string
-          description: Stable error code to branch on.
-          examples: [invalid_state_transition]
+          $ref: '#/components/schemas/ErrorCode'
 
   responses:
     FileLoaded:
@@ -1105,6 +1540,20 @@ components:
       description: |
         Well-formed but not allowed. Codes: `unsupported_currency`, `amount_exceeds_authorized`,
         `amount_exceeds_refundable`, `idempotency_key_reused`, `unknown_reference`, `result_mismatch`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: The body is larger than 1 MiB. Code `http_413`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InternalError:
+      description: |
+        Nothing was committed, and the Idempotency-Key is free: send the same request again. Code
+        `internal_error`.
       content:
         application/problem+json:
           schema:

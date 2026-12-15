@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mate-ledger bank files",
+  "description": "The three CSV files exchanged with the bank. One definition per file describes one data row: a property per column, in the order of `required`, every value as the text between the commas. The first line of a file is exactly the column names joined with commas. UTF-8, LF or CRLF, no quotes, no commas inside a field; blank lines are skipped. A `line_id` is unique per file kind for ever: a repeated one is ignored.",
+  "$defs": {
+    "batch": {
+      "title": "Batch file, core to bank (POST /internal/ach/batches)",
+      "type": "object",
+      "required": ["line_id", "type", "reference", "account_number", "amount", "currency"],
+      "additionalProperties": false,
+      "properties": {
+        "line_id": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "type": { "$ref": "#/$defs/type" },
+        "reference": { "$ref": "#/$defs/itemId" },
+        "account_number": { "type": "string", "pattern": "^[0-9]{4,17}$" },
+        "amount": { "$ref": "#/$defs/positiveAmount" },
+        "currency": { "$ref": "#/$defs/currency" }
+      }
+    },
+    "results": {
+      "title": "Results file, bank to core (POST /internal/ach/results)",
+      "type": "object",
+      "required": ["line_id", "reference", "type", "outcome", "return_code", "date", "amount", "currency"],
+      "additionalProperties": false,
+      "properties": {
+        "line_id": { "$ref": "#/$defs/lineId" },
+        "reference": { "$ref": "#/$defs/itemId" },
+        "type": { "$ref": "#/$defs/type" },
+        "outcome": { "enum": ["SETTLED", "RETURNED"] },
+        "return_code": {
+          "type": "string",
+          "description": "Any non-empty code for RETURNED, empty for SETTLED. bank-sim uses R01 and R03."
+        },
+        "date": { "$ref": "#/$defs/date" },
+        "amount": { "$ref": "#/$defs/positiveAmount" },
+        "currency": { "$ref": "#/$defs/currency" }
+      },
+      "if": { "properties": { "outcome": { "const": "RETURNED" } } },
+      "then": { "properties": { "return_code": { "minLength": 1 } } },
+      "else": { "properties": { "return_code": { "const": "" } } }
+    },
+    "statement": {
+      "title": "Statement file, bank to core (POST /internal/statements)",
+      "type": "object",
+      "required": ["line_id", "date", "reference", "amount", "description"],
+      "additionalProperties": false,
+      "properties": {
+        "line_id": { "$ref": "#/$defs/lineId" },
+        "date": { "$ref": "#/$defs/date" },
+        "reference": {
+          "type": "string",
+          "pattern": "^[^,\"]+$",
+          "description": "A deposit or payout id, or whatever the bank wrote for a movement the platform does not know."
+        },
+        "amount": {
+          "type": "string",
+          "pattern": "^-?[0-9]{1,19}$",
+          "description": "Minor units, USD. Money into the platform's bank account is positive. There is no currency column."
+        },
+        "description": { "type": "string", "pattern": "^[^,\"]*$" }
+      }
+    },
+    "type": { "enum": ["DEBIT", "CREDIT"], "description": "DEBIT is a deposit, CREDIT a payout." },
+    "itemId": { "type": "string", "format": "uuid", "description": "Id of the deposit or payout." },
+    "lineId": { "type": "string", "pattern": "^[^,\"]+$" },
+    "date": { "type": "string", "format": "date", "description": "The bank's business date." },
+    "positiveAmount": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$", "description": "Minor units." },
+    "currency": { "enum": ["USD"] }
+  }
+}

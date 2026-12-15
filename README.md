@@ -87,8 +87,9 @@ stateDiagram-v2
 
 Every `POST /v1/...` needs an `Idempotency-Key` header. The same key with the same body returns
 the stored response; with a different body it returns 422. Each state change writes one
-`outbox_event` row in the same transaction. Details: [docs/design.md](docs/design.md), API
-contract: [api/openapi.yaml](api/openapi.yaml).
+`outbox_event` row in the same transaction. Exact rules, known
+divergences and open questions: [docs/spec.md](docs/spec.md); reasons:
+[docs/design.md](docs/design.md); API contract: [api/openapi.yaml](api/openapi.yaml).
 
 ## Webhooks
 
