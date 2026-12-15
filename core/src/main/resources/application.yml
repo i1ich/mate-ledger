@@ -15,6 +15,13 @@ spring:
   jackson:
     # JSON fields are snake_case, as in api/openapi.yaml.
     property-naming-strategy: SNAKE_CASE
+    # Request bodies are strict. An omitted capture amount means "all of it", so a misspelled field or
+    # an amount quietly turned into null or rounded would move the wrong money.
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
 
 mate:
   internal:

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.i1ich.mateledger.support.ApiClient.Response;
 import java.util.Map;
 import java.util.UUID;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Auth, ownership and validation: all answered with application/problem+json and a stable code. */
@@ -86,5 +87,21 @@ class PaymentApiErrorsTest extends PaymentsTestBase {
         Long plainMatches = jdbc.sql("SELECT count(*) FROM core.merchant WHERE encode(api_key_hash, 'escape') LIKE ?")
                 .param("%" + key + "%").query(Long.class).single();
         assertThat(plainMatches).isZero();
+    }
+
+    /** Leniency here would capture the whole payment although the client asked for something else. */
+    @Test
+    void misspelledOrMistypedAmountMovesNoMoney() {
+        String id = authorizedPayment(1_000, 100);
+
+        for (Map<String, ?> body : List.<Map<String, ?>>of(Map.of("amout", 10), Map.of("amount", ""),
+                Map.of("amount", "10"), Map.of("amount", 10.9), Map.of("amount", true))) {
+            Response r = api.post("/v1/payments/" + id + "/capture", apiKey, body);
+            assertThat(r.status()).as(body.toString()).isEqualTo(400);
+            assertThat(r.code()).isEqualTo("validation_error");
+        }
+
+        assertThat(api.get("/v1/payments/" + id, apiKey).str("status")).isEqualTo("AUTHORIZED");
+        assertThat(balance(held)).isEqualTo(100);
     }
 }
