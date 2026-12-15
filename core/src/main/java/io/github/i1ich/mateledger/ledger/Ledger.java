@@ -75,6 +75,10 @@ public class Ledger {
      * transactions locking the same accounts can never deadlock. Platform accounts such as
      * BANK_CASH and FEE_REVENUE are refused: every payment touches them, so locking them would
      * serialize the whole platform.
+     *
+     * <p>{@code FOR NO KEY UPDATE} excludes other debits just as {@code FOR UPDATE} does, but lets
+     * credits through: inserting a posting takes a key-share lock on its account (foreign key), and
+     * {@code FOR UPDATE} would block that. Authorize and void of one customer would then deadlock.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockAccounts(long... accountIds) {
@@ -83,7 +87,7 @@ public class Ledger {
                 SELECT id FROM core.account
                 WHERE id = ANY(:ids) AND owner_type <> 'PLATFORM'
                 ORDER BY id
-                FOR UPDATE
+                FOR NO KEY UPDATE
                 """)
                 .param("ids", LongStream.of(ids).boxed().toArray(Long[]::new))
                 .query(Long.class)

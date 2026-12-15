@@ -109,7 +109,7 @@ existed: 15 of 20 authorizations of 10 against 100 succeeded.
 1. Lock the payment row (`SELECT ... FOR UPDATE`). Two transitions of one payment, such as two
    parallel captures, now run one after the other; the second sees the new status and gets 409.
 2. Lock the accounts that will be debited: `Ledger.lockAccounts(...)` runs
-   `SELECT ... WHERE id = ANY(?) ORDER BY id FOR UPDATE`.
+   `SELECT ... WHERE id = ANY(?) ORDER BY id FOR NO KEY UPDATE`.
 3. Read the balance, decide (authorize or decline), post, commit. Commit releases the locks.
 
 **Why it works under READ COMMITTED.** Each statement takes a fresh snapshot. A transaction that
@@ -125,8 +125,14 @@ so it sees the postings the previous holder committed.
 | refund | `MERCHANT_PAYABLE` |
 
 Platform accounts (`BANK_CASH`, `FEE_REVENUE`, ...) are never locked; `lockAccounts` refuses them.
-Every payment credits them, so a lock there would serialize the whole platform. Credits need no
-lock: they cannot overspend.
+Every payment credits them, so a lock there would serialize the whole platform. Credits take no
+lock of ours: they cannot overspend.
+
+**Why `FOR NO KEY UPDATE`.** Inserting a posting makes PostgreSQL take a key-share lock on its account,
+to check the foreign key. `FOR UPDATE` blocks that, so a credit would wait for whoever is debiting the
+account: authorize holds `AVAILABLE` and credits `HELD`, void holds `HELD` and credits `AVAILABLE`, and
+the two deadlock. `FOR NO KEY UPDATE` still excludes every other debit but lets credits through.
+`ConcurrentAuthorizationTest.differentTransitionsOfOneCustomerDoNotDeadlock` covers it.
 
 **No deadlocks.** One global order: payment row first, then accounts in ascending id. Two
 transactions that need the same rows ask for them in the same order, so neither can hold what the
@@ -349,8 +355,8 @@ after all the settlements.
   `CUSTOMER_AVAILABLE` first, so a parallel authorization cannot spend the same money, and marks the
   customer `RESTRICTED` if the balance ends below zero. Nothing lifts the restriction yet.
 - Loads are serialized with a PostgreSQL advisory lock, so two files cannot deadlock each other. A
-  load and a payment on the same accounts can still deadlock in a rare interleaving; PostgreSQL
-  aborts one of them, nothing of it commits, and it is safe to send again.
+  payment holds at most one account lock and a load never locks a payment row, so those two cannot
+  deadlock either.
 - Events: `deposit.settled`, `deposit.returned`, `payout.settled`, `payout.returned`.
 
 ## Reconciliation
@@ -409,4 +415,7 @@ id of the request that loaded the file.
 
 ## Deviations from PLAN.md
 
-None yet.
+- **2026-12-15, section 5, account lock.** `SELECT ... FOR NO KEY UPDATE` instead of `FOR UPDATE`. With
+  `FOR UPDATE`, parallel transitions of different payments of one customer deadlocked and answered 500
+  (559 of 640 requests in a stress test, none after the change). The protection against overspending is
+  the same; see Concurrency.

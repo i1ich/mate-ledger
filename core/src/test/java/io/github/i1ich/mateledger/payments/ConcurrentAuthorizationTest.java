@@ -89,4 +89,35 @@ class ConcurrentAuthorizationTest extends PaymentsTestBase {
         return results.stream().collect(Collectors.groupingBy(Response::status, Collectors.counting()));
     }
 
+    /**
+     * Different payments of one customer move money between the same accounts in opposite directions:
+     * authorize AVAILABLE -> HELD, void and partial capture HELD -> AVAILABLE, refund PAYABLE -> AVAILABLE.
+     */
+    @Test
+    void differentTransitionsOfOneCustomerDoNotDeadlock() throws Exception {
+        seedWallet(1_000_000);
+        creditMerchant(1_000_000);
+        for (int round = 0; round < 5; round++) {
+            List<Callable<Response>> tasks = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                String toAuthorize = createPayment(100).str("id");
+                String toVoid = createPayment(100).str("id");
+                String toCapture = createPayment(100).str("id");
+                String toRefund = createPayment(100).str("id");
+                for (String id : List.of(toVoid, toCapture, toRefund)) {
+                    action(id, "authorize");
+                }
+                action(toRefund, "capture");
+                tasks.add(() -> action(toAuthorize, "authorize"));
+                tasks.add(() -> action(toVoid, "void"));
+                tasks.add(() -> action(toCapture, "capture", 50L));
+                tasks.add(() -> action(toRefund, "refund"));
+            }
+
+            assertThat(Concurrently.run(tasks)).extracting(Response::status).containsOnly(200);
+        }
+        // Per round: 5 authorized payments stay held, 5 captures of 50 are spent.
+        assertThat(balance(held)).isEqualTo(5 * 5 * 100);
+        assertThat(balance(available)).isEqualTo(1_000_000 - 5 * 5 * 100 - 5 * 5 * 50);
+    }
 }
